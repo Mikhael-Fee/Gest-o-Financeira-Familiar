@@ -1,5 +1,5 @@
 // Lançamentos fixos (repetem todo mês) e limites por categoria.
-import type { Lancamento, Tipo } from "./lancamentos";
+import { estaPago, hojeISO, pagoPorPadrao, type Lancamento, type Tipo } from "./lancamentos";
 import type { NovoLancamento } from "./repositorio";
 import { diaDoMes, vencimentoDaCompra, type Cartao } from "./cartoes";
 
@@ -47,14 +47,14 @@ export function saldoAcumulado(lista: Lancamento[], inicial: { mes: string; valo
   let total = inicial?.valor ?? 0;
   for (const l of lista) {
     const m = l.data.slice(0, 7);
-    if (l.meio !== "dinheiro" || m > ate || (inicial && m < inicial.mes)) continue;
+    if (l.meio !== "dinheiro" || !estaPago(l) || m > ate || (inicial && m < inicial.mes)) continue;
     total += l.tipo === "entrada" ? l.valor : -l.valor;
   }
   return total;
 }
 
-/** O lançamento de um fixo num mês. No crédito, cai na fatura certa. */
-export function lancamentoDoFixo(r: Recorrente, mes: string, cartao?: Cartao, valor = r.valor): NovoLancamento {
+/** O lançamento de um fixo num mês. No crédito, cai na fatura certa. Conta com dia que ainda não chegou fica a pagar. */
+export function lancamentoDoFixo(r: Recorrente, mes: string, cartao?: Cartao, valor = r.valor, hoje = hojeISO()): NovoLancamento {
   const dia = diaDoMes(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), r.dia);
   const credito = r.pagamento === "credito" && cartao?.diaFechamento && cartao.diaVencimento;
   return {
@@ -62,6 +62,7 @@ export function lancamentoDoFixo(r: Recorrente, mes: string, cartao?: Cartao, va
     dataCompra: credito ? dia : null,
     descricao: r.descricao, categoria: r.categoria, valor, tipo: r.tipo, meio: r.meio,
     pagamento: r.pagamento ?? null, cartaoId: r.cartaoId, recorrenteId: r.id, recorrenteMes: mes,
+    pago: pagoPorPadrao(r.tipo, r.pagamento === "credito", dia, hoje),
   };
 }
 

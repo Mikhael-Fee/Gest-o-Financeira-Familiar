@@ -20,7 +20,22 @@ export type Lancamento = {
   pagamentoInformadoEm?: string | null; // quem comprou avisou que já pagou
   recorrenteId?: string | null; // veio de um lançamento fixo
   recorrenteMes?: string | null; // de qual mês do fixo (AAAA-MM)
+  /** Saída já paga? Só o que está pago desconta da sobra. Vazio conta como pago (lançamentos antigos). */
+  pago?: boolean | null;
 };
+
+/** Entradas sempre contam; saídas só depois de marcadas como pagas. */
+export const estaPago = (l: Pick<Lancamento, "tipo" | "pago">) => l.tipo === "entrada" || l.pago !== false;
+
+/**
+ * Como uma saída nova começa: com data de hoje ou antes, já paga;
+ * com data futura, a pagar. No crédito fica a pagar até você pagar a fatura.
+ */
+export function pagoPorPadrao(tipo: Tipo, credito: boolean, data: string, hoje = hojeISO()): boolean {
+  if (tipo === "entrada") return true;
+  if (credito) return false;
+  return data <= hoje;
+}
 
 export type Pagamento = "debito" | "credito";
 
@@ -50,6 +65,7 @@ export const hojeISO = (agora = new Date()) =>
 
 export type Resumo = {
   noCredito: number; // parte do "saiu" que vem de faturas de cartão
+  aPagar: number; // saídas em dinheiro do mês ainda não pagas (não entram no "saiu")
   entrou: number;
   saiu: number;
   sobra: number;
@@ -58,11 +74,15 @@ export type Resumo = {
   beneficioSobra: number;
 };
 
-/** Resumo de um mês. Dinheiro e benefício (VR/VA) nunca se misturam. */
+/** Resumo de um mês. Dinheiro e benefício (VR/VA) nunca se misturam. Saída a pagar não desconta. */
 export function resumir(lista: Lancamento[], mes: string): Resumo {
-  const r = { entrou: 0, saiu: 0, beneficioRecebido: 0, beneficioGasto: 0, noCredito: 0 };
+  const r = { entrou: 0, saiu: 0, beneficioRecebido: 0, beneficioGasto: 0, noCredito: 0, aPagar: 0 };
   for (const l of lista) {
     if (mesDe(l.data) !== mes) continue;
+    if (!estaPago(l)) {
+      if (l.meio === "dinheiro") r.aPagar += l.valor;
+      continue;
+    }
     if (l.pagamento === "credito") r.noCredito += l.valor;
     if (l.meio === "dinheiro") l.tipo === "entrada" ? (r.entrou += l.valor) : (r.saiu += l.valor);
     else l.tipo === "entrada" ? (r.beneficioRecebido += l.valor) : (r.beneficioGasto += l.valor);

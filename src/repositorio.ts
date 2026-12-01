@@ -14,6 +14,8 @@ export interface Repositorio {
   /** Várias parcelas de uma compra, gravadas de uma vez. */
   salvarVarios(lista: NovoLancamento[]): Promise<void>;
   apagar(id: string): Promise<void>;
+  /** Marca saídas como pagas (ou volta para a pagar). */
+  marcarPago(ids: string[], pago: boolean): Promise<void>;
   /** Apaga todas as parcelas de uma compra. */
   apagarCompra(compraId: string): Promise<void>;
   cartoes(): Promise<Cartao[]>;
@@ -47,19 +49,21 @@ export interface Repositorio {
   salvarSaldoInicial(s: { mes: string; valor: number } | null): Promise<void>;
 }
 
-const COLUNAS = "id, data, descricao, categoria, valor_centavos, tipo, meio, pagamento, cartao_id, compra_id, parcela, parcelas, data_compra, de_quem, reembolso_id, pagamento_informado_em, recorrente_id, recorrente_mes";
+const COLUNAS = "id, data, descricao, categoria, valor_centavos, tipo, meio, pagamento, cartao_id, compra_id, parcela, parcelas, data_compra, de_quem, reembolso_id, pagamento_informado_em, recorrente_id, recorrente_mes, pago";
 type Linha = {
   id: string; data: string; descricao: string; categoria: string; valor_centavos: number; tipo: Lancamento["tipo"]; meio: Lancamento["meio"];
-  pagamento?: Lancamento["pagamento"]; cartao_id?: string | null; compra_id?: string | null; parcela?: number | null; parcelas?: number | null; data_compra?: string | null; de_quem?: string | null; reembolso_id?: string | null; pagamento_informado_em?: string | null; recorrente_id?: string | null; recorrente_mes?: string | null; dono?: string;
+  pagamento?: Lancamento["pagamento"]; cartao_id?: string | null; compra_id?: string | null; parcela?: number | null; parcelas?: number | null; data_compra?: string | null; de_quem?: string | null; reembolso_id?: string | null; pagamento_informado_em?: string | null; recorrente_id?: string | null; recorrente_mes?: string | null; pago?: boolean | null; dono?: string;
 };
 const daLinha = (r: Linha): Lancamento => ({
   id: r.id, data: r.data, descricao: r.descricao, categoria: r.categoria, valor: r.valor_centavos, tipo: r.tipo, meio: r.meio,
-  pagamento: r.pagamento ?? null, cartaoId: r.cartao_id ?? null, compraId: r.compra_id ?? null, parcela: r.parcela ?? null, parcelas: r.parcelas ?? null, dataCompra: r.data_compra ?? null, deQuem: r.de_quem ?? null, reembolsoId: r.reembolso_id ?? null, pagamentoInformadoEm: r.pagamento_informado_em ?? null, recorrenteId: r.recorrente_id ?? null, recorrenteMes: r.recorrente_mes ?? null,
+  pagamento: r.pagamento ?? null, cartaoId: r.cartao_id ?? null, compraId: r.compra_id ?? null, parcela: r.parcela ?? null, parcelas: r.parcelas ?? null, dataCompra: r.data_compra ?? null, deQuem: r.de_quem ?? null, reembolsoId: r.reembolso_id ?? null, pagamentoInformadoEm: r.pagamento_informado_em ?? null, recorrenteId: r.recorrente_id ?? null, recorrenteMes: r.recorrente_mes ?? null, pago: r.pago ?? true,
 });
 const paraLinha = (l: NovoLancamento) => ({
   data: l.data, descricao: l.descricao, categoria: l.categoria, valor_centavos: l.valor, tipo: l.tipo, meio: l.meio,
   pagamento: l.pagamento ?? null, cartao_id: l.cartaoId ?? null, compra_id: l.compraId ?? null, parcela: l.parcela ?? null, parcelas: l.parcelas ?? null, data_compra: l.dataCompra ?? null, de_quem: l.deQuem ?? null,
   recorrente_id: l.recorrenteId ?? null, recorrente_mes: l.recorrenteMes ?? null,
+  // Sem informação, é paga (ex.: a saída lançada pelo "Paguei"); entrada sempre conta.
+  pago: l.tipo === "entrada" ? true : l.pago ?? true,
   ...(l.dono ? { dono: l.dono } : {}),
 });
 
@@ -108,6 +112,10 @@ export const repositorioSupabase = (eu: string): Repositorio => ({
   async apagar(id) {
     const { error } = await supabase!.from("lancamentos").delete().eq("id", id);
     if (error) throw new Error("Não foi possível apagar. Tente de novo.");
+  },
+  async marcarPago(ids, pago) {
+    const { error } = await supabase!.from("lancamentos").update({ pago }).in("id", ids).eq("dono", eu);
+    if (error) throw new Error("Não foi possível marcar como pago. Tente de novo.");
   },
   async apagarCompra(compraId) {
     // O banco só deixa apagar o que é seu ou a sua compra no cartão que você usa.
@@ -249,6 +257,9 @@ export function repositorioDemo(
     async apagar(id) {
       lista = lista.filter((l) => l.id !== id);
       devo = devo.filter((l) => l.id !== id);
+    },
+    async marcarPago(ids, pago) {
+      lista = lista.map((l) => (ids.includes(l.id) ? { ...l, pago } : l));
     },
     async apagarCompra(compraId) {
       lista = lista.filter((l) => l.compraId !== compraId);

@@ -1,5 +1,5 @@
 import { supabase } from "./supabase";
-import { somarMes, type Lancamento } from "./lancamentos";
+import { estaPago, somarMes, type Lancamento } from "./lancamentos";
 import { daLinhaLancamento } from "./repositorio";
 
 export type Nivel = "nada" | "situacao" | "tudo";
@@ -39,7 +39,7 @@ export const repositorioPrivacidadeSupabase: RepositorioPrivacidade = {
     if (nivel !== "tudo") return { nivel, resumo, lancamentos: null };
     const l = await supabase!
       .from("lancamentos")
-      .select("id, data, descricao, categoria, valor_centavos, tipo, meio")
+      .select("id, data, descricao, categoria, valor_centavos, tipo, meio, pago")
       .eq("dono", pessoa)
       .gte("data", `${mes}-01`)
       .lt("data", `${somarMes(mes, 1)}-01`)
@@ -63,7 +63,7 @@ export function repositorioPrivacidadeDemo(inicial: Record<string, Nivel>, lanca
       const nivel = niveis[pessoa] ?? "nada";
       if (nivel === "nada") return { nivel, resumo: null, lancamentos: null };
       const lista = lancamentosDe(pessoa).filter((l) => l.data.startsWith(mes));
-      const soma = (tipo: string, meio: string) => lista.filter((l) => l.tipo === tipo && l.meio === meio).reduce((s, l) => s + l.valor, 0);
+      const soma = (tipo: string, meio: string) => lista.filter((l) => l.tipo === tipo && l.meio === meio && estaPago(l)).reduce((s, l) => s + l.valor, 0);
       const resumo = { entrou: soma("entrada", "dinheiro"), saiu: soma("saida", "dinheiro"), beneficioRecebido: soma("entrada", "beneficio"), beneficioGasto: soma("saida", "beneficio") };
       return { nivel, resumo, lancamentos: nivel === "tudo" ? lista.sort((a, b) => b.data.localeCompare(a.data)) : null };
     },
