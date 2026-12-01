@@ -100,8 +100,8 @@ export function Familia({ repo, eu, familia }: { repo: RepositorioPrivacidade; e
                 {v.lancamentos.map((l) => (
                   <li key={l.id}>
                     <span className={`icone ${l.tipo} ${l.meio}${l.tipo === "saida" && l.meio === "dinheiro" ? " com-cor" : ""}`} style={comCor(corCategoria(l.categoria))} aria-hidden="true"><span className="emoji">{iconeCategoria(l.categoria)}</span></span>
-                    <span className="texto"><b>{l.descricao}</b><span>{l.categoria} · {l.data.slice(8, 10)}/{l.data.slice(5, 7)}{l.meio === "beneficio" ? " · VR/VA" : ""}</span></span>
-                    <span className={`valor ${l.tipo}`}>{l.tipo === "entrada" ? "+" : "−"}{reais(l.valor)}</span>
+                    <span className="texto"><b>{l.descricao}</b><span>{l.categoria} · {l.data.slice(8, 10)}/{l.data.slice(5, 7)}{l.meio === "beneficio" ? " · VR/VA" : ""}{l.tipo === "saida" && l.pago === false ? " · a pagar" : ""}</span></span>
+                    <span className={`valor ${l.tipo}${l.tipo === "saida" && l.pago === false ? " a-pagar" : ""}`}>{l.tipo === "entrada" ? "+" : "−"}{reais(l.valor)}</span>
                   </li>
                 ))}
               </ul>

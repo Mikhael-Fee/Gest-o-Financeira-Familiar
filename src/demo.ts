@@ -79,7 +79,9 @@ export function lancamentosDemo(perfilId: string, hoje = new Date()): Lancamento
       ...(perfilId === "demo-filho" && descricao === "Notebook"
         ? { pagamento: "credito" as const, cartaoId: "demo-nubank", compraId: "demo-compra-notebook", parcela: 7, parcelas: 10, dataCompra: null }
         : {}),
-    }))];
+      // A academia ainda não foi paga (aparece em "A pagar").
+      pago: descricao !== "Academia",
+    }))].map((l) => (l.pagamento === "credito" ? { ...l, pago: l.data < hojeISO(hoje) } : l));
 }
 
 /**
@@ -104,7 +106,7 @@ export function historicoDemo(perfilId: string, hoje = new Date()): Lancamento[]
       for (let j = 1; j <= 3; j++)
         saida.push({
           id: `${perfilId}-f${j}`, data: `${somarMes(mes, j)}-10`, descricao, categoria, valor: Math.round(valor * 100), tipo, meio,
-          pagamento: "credito", cartaoId: "demo-nubank", compraId: "demo-compra-notebook", parcela: 7 + j, parcelas: 10, dataCompra: null,
+          pagamento: "credito", cartaoId: "demo-nubank", compraId: "demo-compra-notebook", parcela: 7 + j, parcelas: 10, dataCompra: null, pago: false,
         });
   });
   // Hora extra do Filho varia todo mês (o fixo dele sugere a média).

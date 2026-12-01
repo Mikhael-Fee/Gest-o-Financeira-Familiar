@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CATEGORIAS, dividirTotal, hojeISO, mesDe, nomeMes, resumir, somarMes, type Lancamento, type Pagamento, type Tipo } from "./lancamentos";
+import { CATEGORIAS, dividirTotal, estaPago, hojeISO, mesDe, nomeMes, pagoPorPadrao, resumir, somarMes, type Lancamento, type Pagamento, type Tipo } from "./lancamentos";
 import { lerValor, reais } from "./dinheiro";
 import type { Repositorio, NovoLancamento } from "./repositorio";
 import type { RepositorioCasa } from "./repositorioCasa";
@@ -46,6 +46,7 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
   const [recebendo, setRecebendo] = useState<string | null>(null); // pessoa
   const [pagando, setPagando] = useState<string | null>(null); // dono do cartão
   const [aviso, setAviso] = useState("");
+  const [naoPagas, setNaoPagas] = useState<Lancamento[]>([]); // saídas a pagar até o mês escolhido
 
   const carregar = useCallback(async () => {
     setErro("");
@@ -58,6 +59,7 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
       setHistorico(hf);
       const tudo = await repo.listarIntervalo(si?.mes ?? "2000-01", mes);
       setAcumulado({ valor: saldoAcumulado(tudo, si, mes), inicial: si });
+      setNaoPagas(tudo.filter((x) => !estaPago(x)));
       setLancados(fl);
       setLimites(lm);
       setLista(l);
@@ -88,14 +90,41 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
 
   // Faturas que vencem neste mês, por cartão.
   const faturas = useMemo(() => {
-    const m = new Map<string, { total: number; data: string; itens: number }>();
+    const m = new Map<string, { total: number; data: string; itens: number; aPagar: number }>();
     for (const l of lista ?? []) {
       if (l.pagamento !== "credito" || !l.cartaoId) continue;
-      const f = m.get(l.cartaoId) ?? { total: 0, data: l.data, itens: 0 };
-      m.set(l.cartaoId, { total: f.total + l.valor, data: l.data, itens: f.itens + 1 });
+      const f = m.get(l.cartaoId) ?? { total: 0, data: l.data, itens: 0, aPagar: 0 };
+      m.set(l.cartaoId, { total: f.total + l.valor, data: l.data, itens: f.itens + 1, aPagar: f.aPagar + (estaPago(l) ? 0 : l.valor) });
     }
     return m;
   }, [lista]);
+
+  // Contas a pagar até o mês escolhido (as de meses anteriores aparecem como atrasadas).
+  // Compras no crédito viram uma linha só por fatura: paga-se a fatura inteira.
+  const hoje = hojeISO();
+  const contas = useMemo(() => {
+    const m = new Map<string, { chave: string; itens: Lancamento[]; total: number; data: string; cartaoId: string | null }>();
+    for (const l of naoPagas) {
+      if (mesDe(l.data) > mes) continue;
+      const fatura = l.pagamento === "credito" && l.cartaoId;
+      const chave = fatura ? `f-${l.cartaoId}-${l.data}` : l.id;
+      const g = m.get(chave) ?? { chave, itens: [], total: 0, data: l.data, cartaoId: fatura ? l.cartaoId! : null };
+      g.itens.push(l);
+      g.total += l.valor;
+      m.set(chave, g);
+    }
+    return [...m.values()].sort((a, b) => a.data.localeCompare(b.data));
+  }, [naoPagas, mes]);
+  const totalContas = contas.filter((c) => c.itens[0].meio === "dinheiro").reduce((s, c) => s + c.total, 0);
+  const marcarPago = async (ids: string[], pago: boolean, texto: string) => {
+    try {
+      await repo.marcarPago(ids, pago);
+      setAviso(texto);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao marcar.");
+    }
+    await carregar();
+  };
 
   const agrupar = <T extends Lancamento>(itens: T[], chave: (l: T) => string) => {
     const m = new Map<string, T[]>();
@@ -147,11 +176,13 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
       <section className="destaque">
         <span className="rotulo">Sobra do mês em dinheiro · {nome}</span>
         <p className="valor-grande">{reais(r.sobra)}</p>
-        <div className="duas">
+        <div className={r.aPagar > 0 ? "tres" : "duas"}>
           <div><span className="mini">Entrou</span><b>{reais(r.entrou)}</b></div>
-          <div><span className="mini">Saiu</span><b>{reais(r.saiu)}</b></div>
+          <div><span className="mini">Paguei</span><b>{reais(r.saiu)}</b></div>
+          {r.aPagar > 0 && <div><span className="mini">A pagar</span><b>{reais(r.aPagar)}</b></div>}
         </div>
-        {r.noCredito > 0 && <span className="mini">Inclui {reais(r.noCredito)} de faturas de cartão que vencem neste mês</span>}
+        {r.noCredito > 0 && <span className="mini">Inclui {reais(r.noCredito)} de faturas de cartão já pagas</span>}
+        {r.aPagar > 0 && <span className="mini">Só desconta o que você marcou como pago. Se pagar tudo, sobram {reais(r.sobra - r.aPagar)}.</span>}
         {acumulado && (
           <div className="acumulado">
             <div><span className="mini">Saldo acumulado até {nomeMes(mes).split(" ")[0].toLowerCase()}</span><b>{reais(acumulado.valor)}</b></div>
@@ -220,6 +251,38 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
               );
             })}
           </ul>
+        </section>
+      )}
+
+      {contas.length > 0 && (
+        <section className="painel">
+          <div className="cabeca"><h2>A pagar</h2>{totalContas > 0 && <span className="nota">{reais(totalContas)}</span>}</div>
+          <ul className="lista">
+            {contas.map((g) => {
+              const c = g.cartaoId ? cartaoPorId(g.cartaoId) : undefined;
+              const l = g.itens[0];
+              const venceu = g.data < hoje;
+              const titulo = g.cartaoId ? `Fatura ${c ? c.banco : "do cartão"}` : l.descricao;
+              const detalhe = g.cartaoId
+                ? `${venceu ? "venceu" : "vence"} ${dataCurta(g.data)}${mesDe(g.data) < mes ? `/${g.data.slice(2, 4)}` : ""}`
+                : `${l.categoria} · ${venceu ? "era para " : ""}${dataCurta(g.data)}${mesDe(g.data) < mes ? `/${g.data.slice(2, 4)}` : ""}${l.meio === "beneficio" ? " · VR/VA" : ""}`;
+              return (
+                <li key={g.chave}>
+                  <button className="item" onClick={() => (g.cartaoId && c ? (setMesCartao(mesDe(g.data)), setVendoCartao(c)) : setEditando(l))}>
+                    {g.cartaoId
+                      ? <span className="icone cartao com-cor" style={comCor(corBanco(c?.banco ?? ""))} aria-hidden="true">{(c?.banco ?? "Ca").slice(0, 2)}</span>
+                      : <span className={`icone saida ${l.meio}${l.meio === "dinheiro" ? " com-cor" : ""}`} style={comCor(corCategoria(l.categoria))} aria-hidden="true"><span className="emoji">{iconeCategoria(l.categoria)}</span></span>}
+                    <span className="texto">
+                      <b>{titulo}</b>
+                      <span className={venceu ? "atrasada" : undefined}><strong className="valor">{reais(g.total)}</strong> · {detalhe}</span>
+                    </span>
+                  </button>
+                  <button className="btn pequeno" onClick={() => marcarPago(g.itens.map((x) => x.id), true, g.cartaoId ? "Fatura marcada como paga" : `${l.descricao} pago`)}>Paguei</button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="nota">Só desconta da sobra quando você toca em Paguei.</p>
         </section>
       )}
 
@@ -296,7 +359,7 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
                       <span className="icone cartao com-cor" style={comCor(corBanco(c.banco))} aria-hidden="true">{c.banco.slice(0, 2)}</span>
                       <span className="texto">
                         <b>{nomeCartao(c)}</b>
-                        <span>{c.temCredito ? (f ? `vence ${dataCurta(f.data)}` : `vence dia ${c.diaVencimento}`) : "só débito"}</span>
+                        <span>{c.temCredito ? (f ? `vence ${dataCurta(f.data)}${f.aPagar === 0 ? " · paga" : ""}` : `vence dia ${c.diaVencimento}`) : "só débito"}</span>
                       </span>
                       <span className="valor">{c.temCredito ? reais(f?.total ?? 0) : ""}</span>
                       <span className="seta-item" aria-hidden="true">›</span>
@@ -346,6 +409,7 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
               l.pagamento === "debito" ? `${c ? c.banco : ""} débito`.trim() : null,
               l.meio === "beneficio" ? "VR/VA" : null,
               l.deQuem ? `de ${nomeDe(l.deQuem)}${l.reembolsoId ? " (pago)" : ""}` : null,
+              estaPago(l) ? null : "a pagar",
             ].filter(Boolean);
             return (
               <li key={l.id}>
@@ -355,7 +419,7 @@ export function Minhas({ repo, perfil, casa, familia }: { repo: Repositorio; per
                     <b>{l.descricao}</b>
                     <span>{l.categoria} · {dataCurta(l.data)}{extra.length ? ` · ${extra.join(" · ")}` : ""}</span>
                   </span>
-                  <span className={`valor ${l.tipo}`}>{l.tipo === "entrada" ? "+" : "−"}{reais(l.valor)}</span>
+                  <span className={`valor ${l.tipo}${estaPago(l) ? "" : " a-pagar"}`}>{l.tipo === "entrada" ? "+" : "−"}{reais(l.valor)}</span>
                 </button>
               </li>
             );
@@ -488,6 +552,8 @@ function Formulario({ inicial, cartoes, eu, nomeDe, familia, perguntaCasa, cadas
   const [deQuem, setDeQuem] = useState(inicial.deQuem ?? "");
   const [repetir, setRepetir] = useState(false);
   const [valorE, setValorE] = useState<"total" | "parcela">("total");
+  // null = segue a data (hoje ou antes: pago; depois: a pagar) até a pessoa escolher.
+  const [pagoEscolhido, setPagoEscolhido] = useState<boolean | null>(editando || inicial.pago != null ? inicial.pago !== false : null);
 
   const categorias = CATEGORIAS[tipo];
   useEffect(() => {
@@ -514,6 +580,9 @@ function Formulario({ inicial, cartoes, eu, nomeDe, familia, perguntaCasa, cadas
   const credito = como === "credito" && !editando;
   const parcelado = credito && nParcelas > 1;
   const centavos = lerValor(valor);
+  // Compra nova no crédito fica a pagar até você pagar a fatura.
+  const perguntaPago = tipo === "saida" && !credito && !donoCartao;
+  const pago = tipo === "entrada" ? true : credito ? false : pagoEscolhido ?? pagoPorPadrao(tipo, false, data);
   // Valor de cada parcela (1ª a n-ésima). Pelo total, os centavos que sobram ficam na 1ª.
   const valores = centavos === null ? [] : parcelado && valorE === "total" ? dividirTotal(centavos, nParcelas) : Array(nParcelas).fill(centavos);
   const totalCompra = valores.reduce((a, b) => a + b, 0);
@@ -543,7 +612,7 @@ function Formulario({ inicial, cartoes, eu, nomeDe, familia, perguntaCasa, cadas
       cartaoId: tipo === "saida" && (como === "debito" || como === "credito") ? cartaoId : null,
       compraId: inicial.compraId ?? null, parcela: inicial.parcela ?? null, parcelas: inicial.parcelas ?? null, dataCompra: inicial.dataCompra ?? null,
       deQuem: donoCartao ? eu.id : comCartao && deQuem ? deQuem : null, reembolsoId: inicial.reembolsoId ?? null,
-      recorrenteId: inicial.recorrenteId ?? null, recorrenteMes: inicial.recorrenteMes ?? null,
+      recorrenteId: inicial.recorrenteId ?? null, recorrenteMes: inicial.recorrenteMes ?? null, pago,
       ...(donoCartao ? { dono: donoCartao } : {}),
     };
     if (editando) {
@@ -684,6 +753,15 @@ function Formulario({ inicial, cartoes, eu, nomeDe, familia, perguntaCasa, cadas
           )}
         </div>
       )}
+
+      {perguntaPago && (
+        <div className="campo">
+          {como === "credito" ? "Esta compra já foi paga na fatura?" : "Já pagou?"}
+          <Segmento rotulo="Já pagou" valor={pago ? "sim" : "nao"} mudar={(v) => setPagoEscolhido(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
+          {!pago && <span className="nota">Fica em “A pagar” e não desconta da sobra até você tocar em Paguei.</span>}
+        </div>
+      )}
+      {credito && !donoCartao && <p className="nota">Compras no crédito ficam em “A pagar” junto com a fatura. Quando pagar a fatura, toque em Paguei.</p>}
 
       {mostrarCasa && (
         <div className="campo">
