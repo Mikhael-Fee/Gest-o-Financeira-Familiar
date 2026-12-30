@@ -15,7 +15,7 @@
   --e1:4px; --e2:8px; --e3:12px; --e4:16px; --e5:24px; --e6:32px;
   --r-selo:6px; --r-controle:12px; --r-painel:18px; --r-folha:26px;
   --toque:48px; --barra:68px;
-  color-scheme:light;
+  color-scheme:only light;
 }
 :root[data-tema="escuro"] {
   --bg:#0c1220; --surface:#161f33; --surface-2:#222d47; --fg:#e9edf8; --muted:#a6b1cc;
@@ -25,7 +25,7 @@
   --good:#6fd3a0; --good-soft:#123a2a; --bad:#ff9a90; --bad-soft:#4a1e1c; --bad-fg:#0c1b45;
   --hero:#27479f; --hero-line:#6680c6;
   --veu:rgb(0 0 0 / .64); --sombra-folha:none; --sombra-mais:none;
-  color-scheme:dark;
+  color-scheme:only dark;
 }
 /* Cores por categoria e por banco (mesma ordem no claro e no escuro) e dos gráficos. */
 :root {
