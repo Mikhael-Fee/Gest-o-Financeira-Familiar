@@ -12,7 +12,8 @@ import { useApp } from "./contexto";
 import { dataCurta, dataValida, mesSo, paraTexto, plural } from "./texto";
 
 type ParaCasa = Forma | "nao";
-type Como = "dinheiro" | "debito" | "credito" | "beneficio";
+/** "pendente" = ainda não pagou: fica em "A pagar" e não desconta. */
+type Como = "dinheiro" | "debito" | "credito" | "beneficio" | "pendente";
 const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const normal = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
@@ -32,10 +33,12 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
   const doFixo = Boolean(inicial.recorrenteId);
   const ehParcela = editando && (inicial.parcelas ?? 1) > 1;
   const noCartaoDeOutro = Boolean(inicial.dono);
-  const comoInicial: Como = inicial.meio === "beneficio" ? "beneficio" : (inicial.pagamento as Como) ?? "dinheiro";
+  // Pix, débito e VR/VA já saíram na hora. Num gasto novo nada vem marcado: o app não desconta sem a pessoa dizer.
+  const comoInicial: Como | null = inicial.tipo === "saida" && inicial.pagamento !== "credito" && inicial.pago === false ? "pendente"
+    : inicial.meio === "beneficio" ? "beneficio" : (inicial.pagamento as Como) ?? (inicial.tipo === "saida" && !editando && !doFixo ? null : "dinheiro");
 
   const [tipo, setTipo] = useState<Tipo>(inicial.tipo);
-  const [como, setComoCru] = useState<Como>(comoInicial);
+  const [como, setComoCru] = useState<Como | null>(comoInicial);
   const [cartaoId, setCartaoCru] = useState(inicial.cartaoId ?? "");
   const [descricao, setDescricao] = useState(inicial.descricao);
   const [valor, setValor] = useState(paraTexto(inicial.valor));
@@ -53,11 +56,11 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
   const [valorE, setValorE] = useState<"total" | "parcela">("total");
   const [maisCategorias, setMaisCategorias] = useState(false);
   const [novoCartao, setNovoCartao] = useState(false);
-  // null = a pessoa ainda não disse se pagou. O app nunca decide por ela: só o que está pago desconta.
-  const [pagoEscolhido, setPago] = useState<boolean | null>(editando || inicial.pago != null ? inicial.pago !== false : null);
+  // Só no crédito: a fatura desta compra já foi paga?
+  const [faturaPaga, setFaturaPaga] = useState(editando && inicial.pago !== false);
   const mexeu = useRef({ categoria: false, como: false });
 
-  const usaveis = (c: Como) => cartoes.filter((k) => (c === "credito" ? k.temCredito : k.temDebito && !k.dono));
+  const usaveis = (c: Como | null) => cartoes.filter((k) => (c === "credito" ? k.temCredito : k.temDebito && !k.dono));
   const escolherCartao = (id: string) => {
     setCartaoCru(id);
     // Cartão que outra pessoa costuma usar: a compra já vem marcada como dela.
@@ -70,13 +73,13 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     setComoCru(c);
     const op = usaveis(c);
     if (!op.some((k) => k.id === cartaoId)) escolherCartao(op[0]?.id ?? "");
-    // Compra já lançada que virou crédito: só é paga quando a fatura for paga.
-    if (editando && c === "credito" && como !== "credito") setPago(false);
+    if (c === "credito" && como !== "credito") setFaturaPaga(false);
   };
   const trocarTipo = (t: Tipo) => {
     setTipo(t);
     if (!CATEGORIAS[t].includes(categoria)) setCategoria(CATEGORIAS[t][0]);
-    if (t === "entrada" && (como === "debito" || como === "credito")) setComoCru("dinheiro");
+    if (t === "entrada" && como !== "beneficio") setComoCru("dinheiro");
+    if (t === "saida" && tipo === "entrada" && !editando) setComoCru(null);
   };
   useEffect(() => { if (mudarTipo && mudarTipo !== tipo) trocarTipo(mudarTipo); }, [mudarTipo]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -92,10 +95,8 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     const igual = t.trim().length > 2 ? recentes.find((l) => l.tipo === tipo && !l.reembolsoId && normal(l.descricao) === normal(t)) : undefined;
     if (!igual) return;
     if (!mexeu.current.categoria) setCategoria(igual.categoria);
-    if (!mexeu.current.como) {
-      if (igual.pagamento && cartoes.some((k) => k.id === igual.cartaoId)) { setComoCru(igual.pagamento); escolherCartao(igual.cartaoId!); }
-      else if (!igual.pagamento) setComoCru(igual.meio === "beneficio" ? "beneficio" : "dinheiro");
-    }
+    // Só repete o crédito, que não desconta na hora.
+    if (!mexeu.current.como && igual.pagamento === "credito" && cartoes.some((k) => k.id === igual.cartaoId)) { setComoCru("credito"); setFaturaPaga(false); escolherCartao(igual.cartaoId!); }
   };
 
   const comCartao = tipo === "saida" && (como === "debito" || como === "credito");
@@ -111,8 +112,10 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
   const emAndamento = parcelado && jaComecou;
   const centavos = lerValor(valor);
   const deOutro = comCartao && Boolean(deQuem);
-  const perguntaPago = tipo === "saida" && !credito && !donoCartao && !noCartaoDeOutro;
-  const pago = tipo === "entrada" ? true : credito ? false : noCartaoDeOutro ? inicial.pago !== false : pagoEscolhido === true;
+  const perguntaFatura = tipo === "saida" && como === "credito" && !parcelado && !donoCartao && !noCartaoDeOutro;
+  const pago = tipo === "entrada" ? true : noCartaoDeOutro ? inicial.pago !== false : como === "credito" ? perguntaFatura && faturaPaga : como !== "pendente";
+  // Conta de todo mês em débito ou VR/VA, ainda não paga: guarda a forma combinada.
+  const formaGuardada = como === "pendente" && (editando || doFixo) && inicial.pagamento !== "credito";
 
   // Valor de cada parcela (1ª a n-ésima). Pelo total, os centavos que sobram ficam na 1ª.
   const valores = centavos === null ? [] : parcelado && valorE === "total" ? dividirTotal(centavos, nParcelas) : Array<number>(nParcelas).fill(centavos);
@@ -163,11 +166,12 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     if (centavos === null) return "Digite o valor, como 150,00.";
     if (!dataValida(data)) return "Escolha a data.";
     if (comCartao && !cartao && !cartaoRemovido) return "Escolha o cartão ou cadastre um.";
-    if (perguntaPago && pagoEscolhido === null) return "Escolha “Já paguei” ou “Ainda vou pagar”.";
+    if (!como) return "Diga como pagou ou escolha “Ainda não paguei”.";
+    if (tipo === "saida" && !editando && !doFixo && como !== "pendente" && como !== "credito" && data > hojeISO()) return "A data ainda não chegou. Escolha “Ainda não paguei”.";
     const base: NovoLancamento = {
       id: inicial.id, tipo, descricao: descricao.trim() || categoria, valor: centavos, categoria, data,
-      meio: como === "beneficio" ? "beneficio" : "dinheiro",
-      pagamento: comCartao ? (como as Pagamento) : null, cartaoId: comCartao ? cartaoId : null,
+      meio: formaGuardada ? inicial.meio : como === "beneficio" ? "beneficio" : "dinheiro",
+      pagamento: comCartao ? (como as Pagamento) : formaGuardada ? inicial.pagamento ?? null : null, cartaoId: comCartao ? cartaoId : formaGuardada ? inicial.cartaoId ?? null : null,
       compraId: inicial.compraId ?? null, parcela: inicial.parcela ?? null, parcelas: inicial.parcelas ?? null, dataCompra: inicial.dataCompra ?? null,
       deQuem: donoCartao || noCartaoDeOutro ? eu.id : deOutro ? deQuem : null, reembolsoId: inicial.reembolsoId ?? null, pagamentoInformadoEm: inicial.pagamentoInformadoEm ?? null,
       recorrenteId: inicial.recorrenteId ?? null, recorrenteMes: inicial.recorrenteMes ?? null, pago,
@@ -199,7 +203,7 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     previa.length === 1 && nParcelas === 1
       ? <>Entra na fatura que vence em <b>{dataCurta(previa[0].data)}</b></>
       : <><b>{nParcelas}x de {reais(valores[nParcelas - 1])}</b>{valores[0] !== valores[nParcelas - 1] ? ` (1ª de ${reais(valores[0])})` : ""}, total {reais(total)}. {emAndamento ? `Faltam ${previa.length}, d` : "D"}e {dataCurta(previa[0].data)} a {dataCurta(previa[previa.length - 1].data)}.</>
-  ) : perguntaPago && pagoEscolhido === false ? <>Fica em “A pagar”. Só desconta quando você tocar em Paguei.</> : null;
+  ) : tipo === "saida" && como === "pendente" ? <>Fica em “A pagar”. Só desconta quando você tocar em Paguei.</> : null;
 
   const titulo = doFixo && !editando ? inicial.descricao : noCartaoDeOutro && !editando ? `Compra no ${cartao ? nomeEmprestado(cartao, nomeDe(inicial.dono)) : "cartão"}`
     : ehParcela ? `Parcela ${inicial.parcela} de ${inicial.parcelas}` : editando ? "Editar" : "Adicionar";
@@ -219,31 +223,12 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
         <CampoValor foco={!editando} rotulo={parcelado ? (valorE === "total" ? "Valor total da compra" : "Valor de cada parcela") : "Quanto?"} valor={valor} mudar={setValor} />
         <Campo rotulo="O que foi?"><input value={descricao} onChange={(e) => escrever(e.target.value)} maxLength={80} placeholder={tipo === "entrada" ? "Ex.: Salário" : "Ex.: Mercado"} /></Campo>
 
-        {perguntaPago && (
-          <div className="campo">
-            <span>{como === "credito" ? "Esta fatura já foi paga?" : "Já pagou?"}</span>
-            <Segmento rotulo="Já pagou" valor={pagoEscolhido === null ? null : pago ? "sim" : "nao"} mudar={(v) => setPago(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
-          </div>
-        )}
-
-        <div className="campo">
-          <span>Categoria</span>
-          <div className="categorias" role="group" aria-label="Categoria">
-            {visiveis.map((c) => (
-              <button key={c} type="button" aria-pressed={categoria === c} onClick={() => { mexeu.current.categoria = true; setCategoria(c); }}><DesenhoCategoria categoria={c} />{c}</button>
-            ))}
-            {tipo === "saida" && !maisCategorias && <button type="button" onClick={() => setMaisCategorias(true)}><span className="reticencias" aria-hidden="true">···</span>Mais</button>}
-          </div>
-        </div>
-        {tipo === "saida" && categoria === "Cartão" && como !== "credito" && (
-          <p className="nota alerta">Vai pagar uma fatura? Não lance aqui: abra a fatura em “A pagar” e toque em Paguei, senão o gasto conta duas vezes. Use “Cartão” só para anuidade, juros ou tarifa.</p>
-        )}
-
         {!ehParcela && !noCartaoDeOutro && (
           <div className="campo">
             <span>{tipo === "saida" ? "Como pagou?" : "Como recebeu?"}</span>
-            <Segmento rotulo="Forma" valor={como} mudar={escolherComo}
-              opcoes={tipo === "saida" ? [["dinheiro", "Pix ou dinheiro"], ["debito", "Débito"], ["credito", "Crédito"], ["beneficio", "VR/VA"]] : [["dinheiro", "Dinheiro ou Pix"], ["beneficio", "VR/VA"]]} />
+            {tipo === "saida"
+              ? <Fichas rotulo="Como pagou" valor={como} mudar={escolherComo} opcoes={[["dinheiro", "Pix ou dinheiro"], ["debito", "Débito"], ["credito", "Crédito"], ["beneficio", "VR/VA"], ["pendente", "Ainda não paguei"]]} />
+              : <Segmento rotulo="Como recebeu" valor={como} mudar={escolherComo} opcoes={[["dinheiro", "Dinheiro ou Pix"], ["beneficio", "VR/VA"]]} />}
           </div>
         )}
         {comCartao && !ehParcela && !noCartaoDeOutro && (
@@ -275,9 +260,28 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
         )}
         {parcelado && <Segmento rotulo="O valor digitado é" valor={valorE} mudar={setValorE} opcoes={[["total", "É o valor total"], ["parcela", "É de cada parcela"]]} />}
 
+        {perguntaFatura && (
+          <div className="campo">
+            <span>A fatura já foi paga?</span>
+            <Segmento rotulo="Fatura paga" valor={faturaPaga ? "sim" : "nao"} mudar={(v) => setFaturaPaga(v === "sim")} opcoes={[["nao", "Ainda vou pagar"], ["sim", "Já paguei"]]} />
+          </div>
+        )}
+        <div className="campo">
+          <span>Categoria</span>
+          <div className="categorias" role="group" aria-label="Categoria">
+            {visiveis.map((c) => (
+              <button key={c} type="button" aria-pressed={categoria === c} onClick={() => { mexeu.current.categoria = true; setCategoria(c); }}><DesenhoCategoria categoria={c} />{c}</button>
+            ))}
+            {tipo === "saida" && !maisCategorias && <button type="button" onClick={() => setMaisCategorias(true)}><span className="reticencias" aria-hidden="true">···</span>Mais</button>}
+          </div>
+        </div>
+        {tipo === "saida" && categoria === "Cartão" && como !== "credito" && (
+          <p className="nota alerta">Vai pagar uma fatura? Não lance aqui: abra a fatura em “A pagar” e toque em Paguei, senão o gasto conta duas vezes. Use “Cartão” só para anuidade, juros ou tarifa.</p>
+        )}
+
         {!emAndamento && !ehParcela && !cartaoRemovido && (
           <div className="campo">
-            <span>{comCartao ? "Quando comprou?" : "Quando?"}</span>
+            <span>{comCartao ? "Quando comprou?" : tipo === "saida" && como === "pendente" ? "Vence quando?" : "Quando?"}</span>
             <Fichas rotulo="Data" valor={outraData ? "outra" : data === hojeISO() ? "hoje" : "ontem"} opcoes={[["hoje", "Hoje"], ["ontem", "Ontem"], ["outra", "Outro dia"]]}
               mudar={(v) => { setOutraData(v === "outra"); if (v !== "outra") setData(v === "hoje" ? hojeISO() : ontem()); }} />
             {outraData && <input type="date" aria-label="Data" value={data} onChange={(e) => setData(e.target.value)} />}
