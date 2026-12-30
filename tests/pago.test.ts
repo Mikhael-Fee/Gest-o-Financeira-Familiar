@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estaPago, pagoPorPadrao, resumir, type Lancamento } from "../src/lancamentos";
+import { estaPago, resumir, type Lancamento } from "../src/lancamentos";
 import { lancamentoDoFixo, saldoAcumulado, type Recorrente } from "../src/fixos";
 import { repositorioDemo } from "../src/repositorio";
 
@@ -39,17 +39,11 @@ describe("pago ou a pagar", () => {
     expect(estaPago(l("x", "2026-12-01", 1, "entrada", false))).toBe(true);
   });
 
-  it("padrão: hoje ou antes já pago, data futura e crédito a pagar", () => {
-    expect(pagoPorPadrao("saida", false, "2026-12-01", "2026-12-01")).toBe(true);
-    expect(pagoPorPadrao("saida", false, "2026-12-20", "2026-12-01")).toBe(false);
-    expect(pagoPorPadrao("saida", true, "2026-11-20", "2026-12-01")).toBe(false);
-    expect(pagoPorPadrao("entrada", false, "2026-12-20", "2026-12-01")).toBe(true);
-  });
-
-  it("fixo com dia que ainda não chegou entra a pagar", () => {
+  it("lançar um fixo não é pagar, mesmo com o dia já passado", () => {
     const f: Recorrente = { id: "f", descricao: "Aluguel", categoria: "Casa", valor: 100, tipo: "saida", meio: "dinheiro", pagamento: null, cartaoId: null, dia: 20, desde: "2026-01", ativo: true };
-    expect(lancamentoDoFixo(f, "2026-12", undefined, 100, "2026-12-01").pago).toBe(false);
-    expect(lancamentoDoFixo(f, "2026-12", undefined, 100, "2026-12-25").pago).toBe(true);
+    expect(lancamentoDoFixo(f, "2020-01").pago).toBe(false);
+    expect(lancamentoDoFixo(f, "2099-01").pago).toBe(false);
+    expect(lancamentoDoFixo({ ...f, tipo: "entrada" }, "2020-01").pago).toBe(true);
   });
 
   it("marcar como pago no repositório", async () => {

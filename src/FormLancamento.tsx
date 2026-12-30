@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CATEGORIAS, dividirTotal, hojeISO, mesDe, pagoPorPadrao, somarMes, type Lancamento, type Pagamento, type Tipo } from "./lancamentos";
+import { CATEGORIAS, dividirTotal, hojeISO, mesDe, somarMes, type Lancamento, type Pagamento, type Tipo } from "./lancamentos";
 import { lerValor, reais } from "./dinheiro";
 import type { NovoLancamento } from "./repositorio";
 import type { Forma } from "./casa";
@@ -53,7 +53,7 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
   const [valorE, setValorE] = useState<"total" | "parcela">("total");
   const [maisCategorias, setMaisCategorias] = useState(false);
   const [novoCartao, setNovoCartao] = useState(false);
-  // null = segue a data (hoje ou antes: pago; depois: a pagar) até a pessoa escolher.
+  // null = a pessoa ainda não disse se pagou. O app nunca decide por ela: só o que está pago desconta.
   const [pagoEscolhido, setPago] = useState<boolean | null>(editando || inicial.pago != null ? inicial.pago !== false : null);
   const mexeu = useRef({ categoria: false, como: false });
 
@@ -70,8 +70,8 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     setComoCru(c);
     const op = usaveis(c);
     if (!op.some((k) => k.id === cartaoId)) escolherCartao(op[0]?.id ?? "");
-    // Virou crédito: só é paga quando a fatura for paga.
-    if (c === "credito" && como !== "credito") setPago(false);
+    // Compra já lançada que virou crédito: só é paga quando a fatura for paga.
+    if (editando && c === "credito" && como !== "credito") setPago(false);
   };
   const trocarTipo = (t: Tipo) => {
     setTipo(t);
@@ -112,7 +112,7 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
   const centavos = lerValor(valor);
   const deOutro = comCartao && Boolean(deQuem);
   const perguntaPago = tipo === "saida" && !credito && !donoCartao && !noCartaoDeOutro;
-  const pago = tipo === "entrada" ? true : credito ? false : noCartaoDeOutro ? inicial.pago !== false : pagoEscolhido ?? pagoPorPadrao(tipo, false, data);
+  const pago = tipo === "entrada" ? true : credito ? false : noCartaoDeOutro ? inicial.pago !== false : pagoEscolhido === true;
 
   // Valor de cada parcela (1ª a n-ésima). Pelo total, os centavos que sobram ficam na 1ª.
   const valores = centavos === null ? [] : parcelado && valorE === "total" ? dividirTotal(centavos, nParcelas) : Array<number>(nParcelas).fill(centavos);
@@ -163,6 +163,7 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     if (centavos === null) return "Digite o valor, como 150,00.";
     if (!dataValida(data)) return "Escolha a data.";
     if (comCartao && !cartao && !cartaoRemovido) return "Escolha o cartão ou cadastre um.";
+    if (perguntaPago && pagoEscolhido === null) return "Escolha “Já paguei” ou “Ainda vou pagar”.";
     const base: NovoLancamento = {
       id: inicial.id, tipo, descricao: descricao.trim() || categoria, valor: centavos, categoria, data,
       meio: como === "beneficio" ? "beneficio" : "dinheiro",
@@ -198,7 +199,7 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
     previa.length === 1 && nParcelas === 1
       ? <>Entra na fatura que vence em <b>{dataCurta(previa[0].data)}</b></>
       : <><b>{nParcelas}x de {reais(valores[nParcelas - 1])}</b>{valores[0] !== valores[nParcelas - 1] ? ` (1ª de ${reais(valores[0])})` : ""}, total {reais(total)}. {emAndamento ? `Faltam ${previa.length}, d` : "D"}e {dataCurta(previa[0].data)} a {dataCurta(previa[previa.length - 1].data)}.</>
-  ) : perguntaPago && !pago ? <>Fica em “A pagar”. Só desconta quando você tocar em Paguei.</> : null;
+  ) : perguntaPago && pagoEscolhido === false ? <>Fica em “A pagar”. Só desconta quando você tocar em Paguei.</> : null;
 
   const titulo = doFixo && !editando ? inicial.descricao : noCartaoDeOutro && !editando ? `Compra no ${cartao ? nomeEmprestado(cartao, nomeDe(inicial.dono)) : "cartão"}`
     : ehParcela ? `Parcela ${inicial.parcela} de ${inicial.parcelas}` : editando ? "Editar" : "Adicionar";
@@ -217,6 +218,13 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
         {!topo && !ehParcela && !noCartaoDeOutro && !doFixo && <Segmento rotulo="Tipo" valor={tipo} mudar={trocarTipo} opcoes={[["saida", "Gastei"], ["entrada", "Recebi"]]} />}
         <CampoValor foco={!editando} rotulo={parcelado ? (valorE === "total" ? "Valor total da compra" : "Valor de cada parcela") : "Quanto?"} valor={valor} mudar={setValor} />
         <Campo rotulo="O que foi?"><input value={descricao} onChange={(e) => escrever(e.target.value)} maxLength={80} placeholder={tipo === "entrada" ? "Ex.: Salário" : "Ex.: Mercado"} /></Campo>
+
+        {perguntaPago && (
+          <div className="campo">
+            <span>{como === "credito" ? "Esta fatura já foi paga?" : "Já pagou?"}</span>
+            <Segmento rotulo="Já pagou" valor={pagoEscolhido === null ? null : pago ? "sim" : "nao"} mudar={(v) => setPago(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
+          </div>
+        )}
 
         <div className="campo">
           <span>Categoria</span>
@@ -273,13 +281,6 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
             <Fichas rotulo="Data" valor={outraData ? "outra" : data === hojeISO() ? "hoje" : "ontem"} opcoes={[["hoje", "Hoje"], ["ontem", "Ontem"], ["outra", "Outro dia"]]}
               mudar={(v) => { setOutraData(v === "outra"); if (v !== "outra") setData(v === "hoje" ? hojeISO() : ontem()); }} />
             {outraData && <input type="date" aria-label="Data" value={data} onChange={(e) => setData(e.target.value)} />}
-          </div>
-        )}
-
-        {perguntaPago && (
-          <div className="campo">
-            <span>{como === "credito" ? "Esta fatura já foi paga?" : "Já pagou?"}</span>
-            <Segmento rotulo="Já pagou" valor={pago ? "sim" : "nao"} mudar={(v) => setPago(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
           </div>
         )}
 
