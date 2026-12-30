@@ -4,12 +4,13 @@ import { hojeISO, mesDe, nomeMes } from "./lancamentos";
 import { lerValor, reais } from "./dinheiro";
 import type { Limites, NovoRecorrente, Recorrente } from "./fixos";
 import { FIXO_NOVO, FormFixo, FormLimites, descreverFixo } from "./Fixos";
-import { Campo, Folha } from "./Folha";
+import { Campo, Folha, Segmento } from "./Folha";
 import { IconeCategoria, Inicial, Ladrilho } from "./icones";
 import { BotaoInstalar } from "./Instalar";
 import { Linha, Painel } from "./Linha";
 import { TrocarSenha } from "./Senha";
 import { useApp } from "./contexto";
+import { temaSalvo, trocarTema, type Tema } from "./tema";
 import { msgErro, paraTexto, plural } from "./texto";
 import { ROTULO_PAPEL } from "./tipos";
 
@@ -27,6 +28,7 @@ export function Menu() {
     Promise.all([repo.recorrentes(), repo.limites(), repo.saldoInicial()]).then(([f, l, s]) => { if (v) { setFixos(f); setLimites(l); setSaldo(s); setErro(""); } }).catch((e) => v && setErro(msgErro(e)));
     return () => { v = false; };
   }, [repo, versao]);
+  const [tema, setTema] = useState<Tema>(temaSalvo);
   const nLimites = Object.keys(limites).length;
   const pronto = (texto: string) => { setFixo(null); setAberto(null); avisar(texto); mudou(); };
 
@@ -42,6 +44,9 @@ export function Menu() {
           <Item icone={<Gauge />} titulo="Limites de gasto" detalhe={nLimites ? plural(nLimites, "categoria com limite", "categorias com limite") : "Quanto quer gastar no máximo"} abrir={() => setAberto("limites")} />
           <Item icone={<PiggyBank />} titulo="Saldo inicial" detalhe={saldo ? `${reais(saldo.valor)} em ${nomeMes(saldo.mes).toLowerCase()}` : "Quanto você tinha ao começar"} abrir={() => setAberto("saldo")} />
         </ul>
+      </Painel>
+      <Painel titulo="Aparência">
+        <Segmento rotulo="Aparência" valor={tema} mudar={(t) => { setTema(t); trocarTema(t); }} opcoes={[["claro", "Claro"], ["escuro", "Escuro"]]} />
       </Painel>
       <Painel titulo="Todo mês" lado={<button className="btn tom" onClick={() => setFixo({ ...FIXO_NOVO })}>+ Novo</button>}>
         {fixos.length === 0 && <p className="nota"><Repeat className="icone-texto" aria-hidden="true" /> Salário, aluguel, assinaturas: cadastre uma vez e só confirme a cada mês.</p>}

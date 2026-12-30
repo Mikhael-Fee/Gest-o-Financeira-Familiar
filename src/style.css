@@ -17,7 +17,7 @@
   --toque:48px; --barra:68px;
   color-scheme:light;
 }
-@media (prefers-color-scheme:dark) { :root {
+:root[data-tema="escuro"] {
   --bg:#0c1220; --surface:#161f33; --surface-2:#222d47; --fg:#e9edf8; --muted:#a6b1cc;
   --line:#2c3855; --control:#7382aa;
   --accent:#a3b9ff; --accent-fg:#0c1b45; --accent-soft:#25366b;
@@ -26,18 +26,18 @@
   --hero:#27479f; --hero-line:#6680c6;
   --veu:rgb(0 0 0 / .64); --sombra-folha:none; --sombra-mais:none;
   color-scheme:dark;
-} }
+}
 /* Cores por categoria e por banco (mesma ordem no claro e no escuro) e dos gráficos. */
 :root {
   --c-azul: #2a78d6; --c-laranja: #eb6834; --c-agua: #1baf7a; --c-amarelo: #eda100;
   --c-magenta: #e87ba4; --c-verde: #008300; --c-violeta: #6250d6; --c-vermelho: #e34948; --c-cinza: #8a94a8;
   --g-entrou: #2a78d6; --g-saiu: #eb6834;
 }
-@media (prefers-color-scheme: dark) { :root {
+:root[data-tema="escuro"] {
   --c-azul: #3987e5; --c-laranja: #d95926; --c-agua: #199e70; --c-amarelo: #c98500;
   --c-magenta: #d55181; --c-verde: #0ca30c; --c-violeta: #9085e9; --c-vermelho: #e66767; --c-cinza: #707b92;
   --g-entrou: #3987e5; --g-saiu: #d95926;
-} }
+}
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }

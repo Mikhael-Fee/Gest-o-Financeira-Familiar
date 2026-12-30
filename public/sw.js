@@ -1,6 +1,6 @@
 // Service worker simples: guarda a "casca" do app para abrir mesmo sem internet.
 // Nunca guarda respostas do Supabase (dados financeiros e login).
-const CACHE = "entre-nos-v2";
+const CACHE = "entre-nos-v3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"])));

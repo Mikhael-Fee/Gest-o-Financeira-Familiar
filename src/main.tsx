@@ -6,6 +6,9 @@ import "@fontsource/onest/700.css";
 import "@fontsource/bricolage-grotesque/700.css";
 import "./style.css";
 import { App } from "./App";
+import { aplicarTema, temaSalvo } from "./tema";
+
+aplicarTema(temaSalvo());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
