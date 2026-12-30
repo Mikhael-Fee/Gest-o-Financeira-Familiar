@@ -74,6 +74,19 @@ const COLUNAS_CARTAO = "id, banco, apelido, tem_credito, tem_debito, dia_fechame
 type LinhaCartao = { id: string; banco: string; apelido: string | null; tem_credito: boolean; tem_debito: boolean; dia_fechamento: number | null; dia_vencimento: number | null; usado_por: string | null; dono: string };
 const doCartao = (r: LinhaCartao): Cartao => ({ id: r.id, banco: r.banco, apelido: r.apelido, temCredito: r.tem_credito, temDebito: r.tem_debito, diaFechamento: r.dia_fechamento, diaVencimento: r.dia_vencimento, usadoPor: r.usado_por });
 
+const PAGINA = 1000;
+/** O banco devolve no máximo 1000 linhas por vez: busca página por página até acabar. */
+export async function todasAsPaginas<T>(buscar: (de: number, ate: number) => PromiseLike<{ data: unknown; error: unknown }>, erro: string): Promise<T[]> {
+  const tudo: T[] = [];
+  for (let de = 0; ; de += PAGINA) {
+    const { data, error } = await buscar(de, de + PAGINA - 1);
+    if (error) throw new Error(erro);
+    const parte = data as T[];
+    tudo.push(...parte);
+    if (parte.length < PAGINA) return tudo;
+  }
+}
+
 // Filtra pelo dono: com a Etapa 4, o banco também devolve lançamentos que outras pessoas compartilharam.
 export const repositorioSupabase = (eu: string): Repositorio => ({
   async listar(mes) {
@@ -89,15 +102,16 @@ export const repositorioSupabase = (eu: string): Repositorio => ({
     return (data as Linha[]).map(daLinha);
   },
   async listarIntervalo(deMes, ateMes) {
-    const { data, error } = await supabase!
+    const linhas = await todasAsPaginas<Linha>((de, ate) => supabase!
       .from("lancamentos")
       .select(COLUNAS)
       .eq("dono", eu)
       .gte("data", `${deMes}-01`)
       .lt("data", `${somarMes(ateMes, 1)}-01`)
-      .order("data");
-    if (error) throw new Error("Não foi possível carregar o resumo.");
-    return (data as Linha[]).map(daLinha);
+      .order("data")
+      .order("id")
+      .range(de, ate), "Não foi possível carregar seus lançamentos.");
+    return linhas.map(daLinha);
   },
   async salvar(l) {
     const { error } = l.id

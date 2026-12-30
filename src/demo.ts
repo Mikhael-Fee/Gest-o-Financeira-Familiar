@@ -3,6 +3,7 @@ import type { Lancamento } from "./lancamentos";
 import { hojeISO, mesDe, somarMes } from "./lancamentos";
 import type { DadosCasa } from "./casa";
 import type { Cartao } from "./cartoes";
+import type { Transferencia } from "./transferencias";
 import type { Limites, Recorrente } from "./fixos";
 
 // Pessoas fictícias para a demonstração. O repositório é público:
@@ -65,6 +66,8 @@ function comAvisoDePagamento(l: Lancamento, mes: string): Lancamento {
 export function lancamentosDemo(perfilId: string, hoje = new Date()): Lancamento[] {
   const mes = mesDe(hojeISO(hoje));
   const extras = perfilId === "demo-filho" ? comprasDaMaeNoCartaoDoFilho(mes).map((l) => comAvisoDePagamento(l, mes)) : [];
+  // Dinheiro que a Mãe mandou para o Filho (ver transferenciasDemo).
+  if (perfilId === "demo-mae") extras.push({ id: "demo-transf-1-saida", data: `${mes}-14`, descricao: "Farmácia da vó (para Filho)", categoria: "Transferência", valor: 5000, tipo: "saida", meio: "dinheiro" });
   return [...extras, ...(EXEMPLOS[perfilId] ?? [])
     .filter(([dia]) => dia <= Math.max(hoje.getDate(), 16))
     .map(([dia, descricao, categoria, valor, tipo, meio], i) => ({
@@ -196,4 +199,10 @@ export function cartoesDemo(perfilId: string): Cartao[] {
     { id: "demo-inter", banco: "Inter", apelido: null, temCredito: true, temDebito: true, diaFechamento: 28, diaVencimento: 5 },
     { id: "demo-itau", banco: "Itaú", apelido: "da Mãe", temCredito: true, temDebito: true, diaFechamento: 25, diaVencimento: 2, usadoPor: "demo-mae" },
   ];
+}
+
+/** A Mãe mandou dinheiro para o Filho, que ainda não confirmou. */
+export function transferenciasDemo(hoje = new Date()): Transferencia[] {
+  const mes = mesDe(hojeISO(hoje));
+  return [{ id: "demo-transf-1", data: `${mes}-14`, de: "demo-mae", para: "demo-filho", criadoPor: "demo-mae", valor: 5000, meio: "dinheiro", descricao: "Farmácia da vó", status: "enviado" }];
 }

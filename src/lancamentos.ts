@@ -40,8 +40,8 @@ export function pagoPorPadrao(tipo: Tipo, credito: boolean, data: string, hoje =
 export type Pagamento = "debito" | "credito";
 
 export const CATEGORIAS: Record<Tipo, string[]> = {
-  entrada: ["Salário", "Freela", "Benefício", "Extra", "Reembolso", "Empréstimo", "Outros"],
-  saida: ["Alimentação", "Casa", "Transporte", "Cartão", "Saúde", "Lazer", "Educação", "Compras", "Empréstimo", "Igreja", "Outros"],
+  entrada: ["Salário", "Freela", "Benefício", "Extra", "Reembolso", "Transferência", "Empréstimo", "Outros"],
+  saida: ["Alimentação", "Casa", "Transporte", "Cartão", "Saúde", "Lazer", "Educação", "Compras", "Empréstimo", "Igreja", "Transferência", "Outros"],
 };
 
 /** "2026-11" a partir de uma data AAAA-MM-DD. */

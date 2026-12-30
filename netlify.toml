@@ -2,6 +2,10 @@
 command = "npm run build"
 publish = "dist"
 
+# Só nas prévias: mostra a demonstração na tela de entrada.
+[context.deploy-preview.environment]
+VITE_DEMO = "1"
+
 [[redirects]]
 from = "/*"
 to = "/index.html"

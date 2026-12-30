@@ -1,115 +1,82 @@
 import { useCallback, useEffect, useState } from "react";
-import { hojeISO, mesDe, nomeMes, somarMes } from "./lancamentos";
+import { Lock } from "lucide-react";
 import { reais } from "./dinheiro";
-import { NIVEIS, type Nivel, type RepositorioPrivacidade, type VisaoPessoa } from "./privacidade";
-import { ROTULO_PAPEL, type Perfil } from "./tipos";
-import { comCor, corCategoria, iconeCategoria } from "./cores";
+import { NIVEIS, type Nivel, type VisaoPessoa } from "./privacidade";
+import { ROTULO_PAPEL } from "./tipos";
+import { IconeCategoria, Inicial, Ladrilho } from "./icones";
+import { Linha, Painel, Recolhido } from "./Linha";
+import { useApp } from "./contexto";
+import { dataCurta, msgErro, plural } from "./texto";
 
-export function Familia({ repo, eu, familia }: { repo: RepositorioPrivacidade; eu: Perfil; familia: Perfil[] }) {
-  const [mes, setMes] = useState(() => mesDe(hojeISO()));
+/** O que cada pessoa escolheu mostrar das próprias finanças. */
+export function Familia() {
+  const { privacidade: repo, perfil: eu, familia, mes, avisar } = useApp();
   const [meuNivel, setMeuNivel] = useState<Nivel | null>(null);
   const [visoes, setVisoes] = useState<Record<string, VisaoPessoa>>({});
   const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
   const outros = familia.filter((p) => p.id !== eu.id);
 
   const carregar = useCallback(async () => {
-    setErro("");
     try {
       const niveis = await repo.niveis();
       setMeuNivel(niveis[eu.id] ?? "nada");
-      const lista = await Promise.all(outros.map(async (p) => [p.id, await repo.ver(p.id, mes)] as const));
-      setVisoes(Object.fromEntries(lista));
+      setVisoes(Object.fromEntries(await Promise.all(outros.map(async (p) => [p.id, await repo.ver(p.id, mes)] as const))));
+      setErro("");
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Erro ao carregar.");
+      setErro(msgErro(e));
     }
   }, [repo, eu.id, mes, familia]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    void carregar();
-  }, [carregar]);
-  useEffect(() => {
-    if (!aviso) return;
-    const t = setTimeout(() => setAviso(""), 2200);
-    return () => clearTimeout(t);
-  }, [aviso]);
+  useEffect(() => void carregar(), [carregar]);
 
   async function escolher(n: Nivel) {
     const antes = meuNivel;
     setMeuNivel(n);
     try {
       await repo.salvarNivel(eu.id, n);
-      setAviso(n === "nada" ? "Suas finanças estão privadas" : "Compartilhamento atualizado");
+      avisar(n === "nada" ? "Suas finanças estão privadas" : "Escolha salva");
     } catch (e) {
       setMeuNivel(antes);
-      setErro(e instanceof Error ? e.message : "Não foi possível salvar.");
+      setErro(msgErro(e));
     }
   }
 
   return (
     <>
-      <section className="painel">
-        <h2>O que eu mostro para a família</h2>
-        <div className="opcoes" role="radiogroup" aria-label="O que eu mostro">
+      {erro && <p className="erro painel" role="alert">{erro}</p>}
+      <Painel titulo="A família">
+        <ul className="lista">
+          {outros.map((p) => {
+            const v = visoes[p.id];
+            const r = v?.resumo;
+            if (!v) return <Linha key={p.id} icone={<Inicial nome={p.nome} />} titulo={p.nome} detalhe="Carregando…" />;
+            if (!r) return <Linha key={p.id} icone={<Ladrilho><Lock /></Ladrilho>} titulo={p.nome} detalhe={`${ROTULO_PAPEL[p.papel]}. Finanças privadas`} />;
+            return <Linha key={p.id} icone={<Inicial nome={p.nome} />} titulo={p.nome} valor={reais(r.entrou - r.saiu)}
+              detalhe={<>Entrou {reais(r.entrou)}, saiu {reais(r.saiu)}{(r.beneficioRecebido > 0 || r.beneficioGasto > 0) && <>. VR/VA: recebeu {reais(r.beneficioRecebido)}, usou {reais(r.beneficioGasto)}</>}</>} />;
+          })}
+        </ul>
+      </Painel>
+      {outros.map((p) => {
+        const l = visoes[p.id]?.lancamentos;
+        return l && (
+          <Recolhido key={p.id} titulo={`Lançamentos de ${p.nome}`} lado={plural(l.length, "item", "itens")}>
+            {l.length === 0 && <p className="nota">Nada neste mês.</p>}
+            <ul className="lista">
+              {l.map((x) => <Linha key={x.id} icone={<IconeCategoria l={x} />} titulo={x.descricao} tom={x.tipo === "entrada" ? "entrada" : x.pago === false ? "apagado" : undefined}
+                detalhe={`${dataCurta(x.data)}${x.meio === "beneficio" ? " · VR/VA" : ""}${x.tipo === "saida" && x.pago === false ? " · a pagar" : ""}`} valor={`${x.tipo === "entrada" ? "+" : "−"}${reais(x.valor)}`} />)}
+            </ul>
+          </Recolhido>
+        );
+      })}
+      <Painel titulo="O que eu mostro">
+        <div className="opcoes" role="group" aria-label="O que eu mostro">
           {NIVEIS.map(([n, titulo, texto]) => (
-            <button key={n} role="radio" aria-checked={meuNivel === n} className="opcao" onClick={() => void escolher(n)} disabled={meuNivel === null}>
-              <span className="marca-radio" aria-hidden="true" />
-              <span className="texto"><b>{titulo}</b><span>{texto}</span></span>
+            <button key={n} aria-pressed={meuNivel === n} className="opcao" onClick={() => void escolher(n)} disabled={meuNivel === null}>
+              <span className="marca-radio" aria-hidden="true" /><span className="texto"><b>{titulo}</b><span>{texto}</span></span>
             </button>
           ))}
         </div>
-        <p className="nota">A Casa é sempre de todos. Isto vale só para a aba Minhas.</p>
-      </section>
-
-      <div className="mes" role="group" aria-label="Mês">
-        <button className="seta" aria-label="Mês anterior" onClick={() => setMes(somarMes(mes, -1))}>‹</button>
-        <span>{nomeMes(mes)}</span>
-        <button className="seta" aria-label="Próximo mês" onClick={() => setMes(somarMes(mes, 1))}>›</button>
-      </div>
-
-      {erro && <p className="erro painel" role="alert">{erro}</p>}
-
-      {outros.map((p) => {
-        const v = visoes[p.id];
-        if (!v) return <section key={p.id} className="painel"><p className="nota">Carregando {p.nome}…</p></section>;
-        if (v.nivel === "nada" || !v.resumo)
-          return (
-            <section key={p.id} className="trancado">
-              <span className="cadeado" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
-              </span>
-              <span className="texto"><b>{p.nome}</b><span>Finanças privadas</span></span>
-              <span className={`selo ${p.papel}`}>{ROTULO_PAPEL[p.papel]}</span>
-            </section>
-          );
-        const r = v.resumo;
-        return (
-          <section key={p.id} className="painel">
-            <div className="cabeca"><h2>{p.nome}</h2><span className="selo ok">{v.nivel === "tudo" ? "Compartilha tudo" : "Compartilha a situação"}</span></div>
-            <div className="tres">
-              <div><span className="mini">Entrou</span><b>{reais(r.entrou)}</b></div>
-              <div><span className="mini">Saiu</span><b>{reais(r.saiu)}</b></div>
-              <div><span className="mini">Sobra</span><b>{reais(r.entrou - r.saiu)}</b></div>
-            </div>
-            {(r.beneficioRecebido > 0 || r.beneficioGasto > 0) && (
-              <p className="nota">VR/VA: recebeu {reais(r.beneficioRecebido)}, usou ou enviou {reais(r.beneficioGasto)}.</p>
-            )}
-            {v.lancamentos && (
-              <ul className="lista">
-                {v.lancamentos.length === 0 && <li className="nota">Nenhum lançamento neste mês.</li>}
-                {v.lancamentos.map((l) => (
-                  <li key={l.id}>
-                    <span className={`icone ${l.tipo} ${l.meio}${l.tipo === "saida" && l.meio === "dinheiro" ? " com-cor" : ""}`} style={comCor(corCategoria(l.categoria))} aria-hidden="true"><span className="emoji">{iconeCategoria(l.categoria)}</span></span>
-                    <span className="texto"><b>{l.descricao}</b><span>{l.categoria} · {l.data.slice(8, 10)}/{l.data.slice(5, 7)}{l.meio === "beneficio" ? " · VR/VA" : ""}{l.tipo === "saida" && l.pago === false ? " · a pagar" : ""}</span></span>
-                    <span className={`valor ${l.tipo}${l.tipo === "saida" && l.pago === false ? " a-pagar" : ""}`}>{l.tipo === "entrada" ? "+" : "−"}{reais(l.valor)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-      {aviso && <div className="aviso" role="status">{aviso}</div>}
+        <p className="nota">O dinheiro da Casa todos sempre veem. Isto vale só para as suas finanças.</p>
+      </Painel>
     </>
   );
 }

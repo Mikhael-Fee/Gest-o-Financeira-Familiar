@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { supabase } from "./supabase";
-import { Folha } from "./Folha";
+import { Campo, Folha, Marcar } from "./Folha";
 
 /** Trocar a própria senha: confere a senha atual antes de mudar. */
 export function TrocarSenha({ fechar, pronto }: { fechar: () => void; pronto: () => void }) {
@@ -28,10 +28,10 @@ export function TrocarSenha({ fechar, pronto }: { fechar: () => void; pronto: ()
   const tipo = ver ? "text" : "password";
   return (
     <Folha titulo="Trocar senha" fechar={fechar} salvar={enviar} textoSalvar="Trocar senha">
-      <label className="campo" htmlFor="p-atual">Senha atual<input id="p-atual" type={tipo} autoComplete="current-password" value={atual} onChange={(e) => setAtual(e.target.value)} /></label>
-      <label className="campo" htmlFor="p-nova">Nova senha<input id="p-nova" type={tipo} autoComplete="new-password" value={nova} onChange={(e) => setNova(e.target.value)} /></label>
-      <label className="campo" htmlFor="p-repetir">Repita a nova senha<input id="p-repetir" type={tipo} autoComplete="new-password" value={repetir} onChange={(e) => setRepetir(e.target.value)} /></label>
-      <label className="campo marcar" htmlFor="p-ver"><input id="p-ver" type="checkbox" checked={ver} onChange={(e) => setVer(e.target.checked)} />Mostrar as senhas</label>
+      <Campo rotulo="Senha atual"><input type={tipo} autoComplete="current-password" value={atual} onChange={(e) => setAtual(e.target.value)} /></Campo>
+      <Campo rotulo="Nova senha"><input type={tipo} autoComplete="new-password" value={nova} onChange={(e) => setNova(e.target.value)} /></Campo>
+      <Campo rotulo="Repita a nova senha"><input type={tipo} autoComplete="new-password" value={repetir} onChange={(e) => setRepetir(e.target.value)} /></Campo>
+      <Marcar marcado={ver} mudar={setVer}>Mostrar as senhas</Marcar>
       <p className="nota">Pelo menos 8 caracteres. Você continua conectado neste aparelho.</p>
     </Folha>
   );

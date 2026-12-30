@@ -55,6 +55,7 @@ export type ResumoCasa = {
   caixaDinheiro: number;
   caixaBeneficio: number;
   aPagar: number;
+  aPagarBeneficio: number; // parte do "a pagar" que é em VR/VA
   pagoTotal: number;
   totalDespesas: number;
   porFilho: AjudaDoFilho[];
@@ -77,10 +78,12 @@ export function resumirCasa(dados: DadosCasa, perfis: Perfil[], mes: string): Re
   }
   // Conta atrasada continua a pagar até alguém marcar como paga.
   let aPagar = (dados.atrasadas ?? []).filter((d) => d.status === "a_pagar" && mesDe(d.data) < mes).reduce((s, d) => s + d.valor, 0);
+  let aPagarBeneficio = (dados.atrasadas ?? []).filter((d) => d.status === "a_pagar" && d.meio === "beneficio" && mesDe(d.data) < mes).reduce((s, d) => s + d.valor, 0);
   let pagoTotal = 0;
   for (const d of despesas) {
     if (d.status === "a_pagar") {
       aPagar += d.valor;
+      if (d.meio === "beneficio") aPagarBeneficio += d.valor;
       continue;
     }
     pagoTotal += d.valor;
@@ -106,5 +109,5 @@ export function resumirCasa(dados: DadosCasa, perfis: Perfil[], mes: string): Re
         faltaBeneficio: Math.max(0, (combinado?.beneficio ?? 0) - beneficio),
       };
     });
-  return { caixaDinheiro, caixaBeneficio, aPagar, pagoTotal, totalDespesas: aPagar + pagoTotal, porFilho };
+  return { caixaDinheiro, caixaBeneficio, aPagar, aPagarBeneficio, pagoTotal, totalDespesas: aPagar + pagoTotal, porFilho };
 }
