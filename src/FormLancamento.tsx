@@ -219,6 +219,13 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
         <CampoValor foco={!editando} rotulo={parcelado ? (valorE === "total" ? "Valor total da compra" : "Valor de cada parcela") : "Quanto?"} valor={valor} mudar={setValor} />
         <Campo rotulo="O que foi?"><input value={descricao} onChange={(e) => escrever(e.target.value)} maxLength={80} placeholder={tipo === "entrada" ? "Ex.: Salário" : "Ex.: Mercado"} /></Campo>
 
+        {perguntaPago && (
+          <div className="campo">
+            <span>{como === "credito" ? "Esta fatura já foi paga?" : "Já pagou?"}</span>
+            <Segmento rotulo="Já pagou" valor={pagoEscolhido === null ? null : pago ? "sim" : "nao"} mudar={(v) => setPago(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
+          </div>
+        )}
+
         <div className="campo">
           <span>Categoria</span>
           <div className="categorias" role="group" aria-label="Categoria">
@@ -274,13 +281,6 @@ export function FormLancamento({ inicial, topo, mudarTipo, fechar }: {
             <Fichas rotulo="Data" valor={outraData ? "outra" : data === hojeISO() ? "hoje" : "ontem"} opcoes={[["hoje", "Hoje"], ["ontem", "Ontem"], ["outra", "Outro dia"]]}
               mudar={(v) => { setOutraData(v === "outra"); if (v !== "outra") setData(v === "hoje" ? hojeISO() : ontem()); }} />
             {outraData && <input type="date" aria-label="Data" value={data} onChange={(e) => setData(e.target.value)} />}
-          </div>
-        )}
-
-        {perguntaPago && (
-          <div className="campo">
-            <span>{como === "credito" ? "Esta fatura já foi paga?" : "Já pagou?"}</span>
-            <Segmento rotulo="Já pagou" valor={pagoEscolhido === null ? null : pago ? "sim" : "nao"} mudar={(v) => setPago(v === "sim")} opcoes={[["sim", "Já paguei"], ["nao", "Ainda vou pagar"]]} />
           </div>
         )}
 
