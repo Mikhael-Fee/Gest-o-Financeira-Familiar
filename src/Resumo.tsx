@@ -1,270 +1,166 @@
 import { useEffect, useMemo, useState } from "react";
-import { hojeISO, mesDe, nomeMes, somarMes, type Lancamento } from "./lancamentos";
+import { estaPago, hojeISO, mesDe, nomeMes, resumir, somarMes, type Lancamento } from "./lancamentos";
 import { reais } from "./dinheiro";
-import type { Repositorio } from "./repositorio";
-import type { RepositorioCasa } from "./repositorioCasa";
 import type { Despesa } from "./casa";
-import { compromissos, gastosPorCategoria, maioresGastos, sobraPorMes } from "./resumo";
+import { compromissos, gastosPorCategoria } from "./resumo";
 import { situacaoLimites, type Limites } from "./fixos";
+import { nomeCartao } from "./cartoes";
 import { FormLimites } from "./Fixos";
-import { comCor, corBanco, corCategoria, iconeCategoria } from "./cores";
-import { nomeCartao, type Cartao } from "./cartoes";
+import { Colunas } from "./Colunas";
+import { Folha, Segmento } from "./Folha";
+import { IconeBanco, IconeCategoria, IconeDespesa } from "./icones";
+import { Linha, LinhaLancamento, Painel, Recolhido } from "./Linha";
+import { useApp } from "./contexto";
+import { dataCurta, mesSo, msgErro, plural } from "./texto";
 
-export const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-export const mesCurto = (m: string) => MESES_CURTOS[Number(m.slice(5, 7)) - 1];
-const mesSo = (m: string) => nomeMes(m).split(" ")[0].toLowerCase();
-const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-/** Valor curto para rótulos de gráfico: R$ 860 · R$ 1,3 mil. */
-function curto(c: number) {
-  const r = Math.abs(c) / 100;
-  const s = r >= 1000 ? `${(r / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil` : Math.round(r).toLocaleString("pt-BR");
-  return `${c < 0 ? "−" : ""}R$ ${s}`;
-}
+const ENTROU = "var(--g-entrou)";
+const SAIU = "var(--g-saiu)";
 
-export function Resumo({ repo, casa }: { repo: Repositorio; casa: RepositorioCasa }) {
-  const [mes, setMes] = useState(() => mesDe(hojeISO()));
+/** Para onde foi o dinheiro: cada quadro responde uma pergunta. */
+export function Resumo() {
+  const { repo, casa, cartoes, mes, setMes, versao, mudou, avisar, abrirDetalhe } = useApp();
   const [lista, setLista] = useState<Lancamento[] | null>(null);
   const [contasCasa, setContasCasa] = useState<Despesa[]>([]);
-  const [erro, setErro] = useState("");
   const [limites, setLimites] = useState<Limites>({});
-  const [cartoes, setCartoes] = useState<Cartao[]>([]);
-  useEffect(() => { repo.cartoes().then(setCartoes).catch(() => setCartoes([])); }, [repo]);
+  const [erro, setErro] = useState("");
   const [editandoLimites, setEditandoLimites] = useState(false);
-  useEffect(() => { repo.limites().then(setLimites).catch(() => setLimites({})); }, [repo]);
+  const [todas, setTodas] = useState(false);
+  const [categoria, setCategoria] = useState<string | null>(null);
+  const [visao, setVisao] = useState<"fluxo" | "sobra">("fluxo");
+  const atual = mesDe(hojeISO());
+  // Os 6 meses do gráfico só andam quando o mês escolhido sai deles.
+  const [fim, setFim] = useState(mes);
+  useEffect(() => { if (mes > fim || mes < somarMes(fim, -5)) setFim(mes); }, [mes, fim]);
+  const inicio = somarMes(fim, -5);
 
   useEffect(() => {
-    let vivo = true;
-    setLista(null);
-    setErro("");
-    Promise.all([repo.listarIntervalo(somarMes(mes, -5), somarMes(mes, 6)), casa.carregar(mes)])
-      .then(([l, c]) => {
-        if (!vivo) return;
-        setLista(l);
-        setContasCasa([...(c.atrasadas ?? []), ...c.despesas].filter((d) => d.status === "a_pagar").sort((a, b) => a.data.localeCompare(b.data)));
-      })
-      .catch((e) => vivo && (setErro(e instanceof Error ? e.message : "Erro ao carregar."), setLista([])));
-    return () => { vivo = false; };
-  }, [repo, casa, mes]);
+    let v = true;
+    const de = [somarMes(inicio, -1), atual].sort()[0];
+    const ate = [fim, somarMes(atual, 6)].sort()[1];
+    Promise.all([repo.listarIntervalo(de, ate), repo.limites(), casa.carregar(mes).catch(() => null)]).then(([l, lim, c]) => {
+      if (!v) return;
+      setLista(l); setLimites(lim); setErro("");
+      setContasCasa(c ? [...(c.atrasadas ?? []), ...c.despesas].filter((d) => d.status === "a_pagar") : []);
+    }).catch((e) => v && setErro(msgErro(e)));
+    return () => { v = false; };
+  }, [repo, casa, mes, inicio, fim, atual, versao]);
 
-  const dados = useMemo(() => {
+  const d = useMemo(() => {
     const l = lista ?? [];
-    const categorias = gastosPorCategoria(l, mes);
-    const total = categorias.reduce((s, f) => s + f.valor, 0);
-    const totalAntes = categorias.reduce((s, f) => s + f.anterior, 0) + gastosPorCategoria(l, somarMes(mes, -1)).filter((f) => !categorias.some((c) => c.categoria === f.categoria)).reduce((s, f) => s + f.valor, 0);
-    return { categorias, total, totalAntes, maiores: maioresGastos(l, mes), sobra: sobraPorMes(l, mes), futuro: compromissos(l, mes) };
-  }, [lista, mes]);
+    const antes = somarMes(mes, -1);
+    const soma = (m: string) => gastosPorCategoria(l, m).reduce((s, f) => s + f.valor, 0);
+    const meses = Array.from({ length: 6 }, (_, i) => somarMes(inicio, i));
+    return { r: resumir(l, mes), categorias: gastosPorCategoria(l, mes), gasto: soma(mes), gastoAntes: soma(antes), meses, porMes: meses.map((m) => resumir(l, m)), futuro: compromissos(l.filter((x) => !estaPago(x)), atual) };
+  }, [lista, mes, inicio, atual]);
 
-  const { categorias, total, totalAntes, maiores, sobra, futuro } = dados;
-  const maxCat = Math.max(1, ...categorias.map((f) => Math.max(f.valor, f.anterior)));
+  if (erro) return <div className="painel"><p className="erro" role="alert">{erro}</p><button className="btn tom" onClick={mudou}>Tentar de novo</button></div>;
+  if (!lista) return <p className="nota">Carregando…</p>;
+
+  const { r, categorias, gasto, gastoAntes, meses, porMes, futuro } = d;
+  const limitesDoMes = situacaoLimites(limites, categorias);
+  const maxFluxo = Math.max(1, r.entrou, r.saiu);
+  const maxCat = Math.max(1, ...categorias.map((c) => Math.max(c.valor, limites[c.categoria] ?? 0)));
+  const mostradas = todas ? categorias : categorias.slice(0, 5);
   const totalFuturo = futuro.reduce((s, c) => s + c.valor, 0);
-  const totalCasa = contasCasa.reduce((s, d) => s + d.valor, 0);
-  const situacao = situacaoLimites(limites, categorias);
-  const cartoesCredito = cartoes.filter((k) => k.temCredito);
-  const maxFatura = Math.max(1, ...cartoesCredito.map((k) => (lista ?? []).filter((l) => l.cartaoId === k.id && l.pagamento === "credito" && mesDe(l.data) === mes).reduce((s2, l) => s2 + l.valor, 0)));
-  const variacao = totalAntes ? Math.round(((total - totalAntes) / totalAntes) * 100) : null;
+  const fechado = mes < atual;
+  const variacao = fechado && gastoAntes ? Math.round(((gasto - gastoAntes) / gastoAntes) * 100) : null;
+  const iMes = Math.max(0, meses.indexOf(mes));
+  const semLimiteUsado = limitesDoMes.filter((s) => s.gasto === 0);
+  const detalhe = categoria ? lista.filter((l) => l.tipo === "saida" && l.meio === "dinheiro" && !l.deQuem && l.categoria === categoria && mesDe(l.data) === mes).sort((a, b) => b.valor - a.valor) : [];
 
   return (
     <>
-      <div className="mes" role="group" aria-label="Mês">
-        <button className="seta" aria-label="Mês anterior" onClick={() => setMes(somarMes(mes, -1))}>‹</button>
-        <span>{nomeMes(mes)}</span>
-        <button className="seta" aria-label="Próximo mês" onClick={() => setMes(somarMes(mes, 1))}>›</button>
-      </div>
+      <Painel titulo={r.sobra < 0 ? `Faltaram ${reais(-r.sobra)} em ${mesSo(mes)}` : `Sobraram ${reais(r.sobra)} em ${mesSo(mes)}`}>
+        <ul className="barras">
+          <Barra nome="Entrou" valor={r.entrou} max={maxFluxo} cor={ENTROU} />
+          <Barra nome="Paguei" valor={r.saiu} max={maxFluxo} cor={SAIU} />
+        </ul>
+        {r.aPagar > 0 && <p className="nota">Ainda há {reais(r.aPagar)} de {mesSo(mes)} para pagar.</p>}
+      </Painel>
 
-      {erro && <p className="erro painel" role="alert">{erro}</p>}
-      {lista === null && <p className="nota">Carregando…</p>}
+      <Painel titulo={categorias.length ? `O maior gasto foi ${categorias[0].categoria}` : "Para onde foi"} lado={<button className="btn tom" onClick={() => setEditandoLimites(true)}>Limites</button>}>
+        <p className="nota">{gasto === 0 ? `Nenhum gasto em ${mesSo(mes)}.` : <>Total de <b>{reais(gasto)}</b>, contando o que falta pagar.{" "}
+          {variacao !== null ? (variacao === 0 ? `Quase igual a ${mesSo(somarMes(mes, -1))}.` : `${Math.abs(variacao)}% ${variacao > 0 ? "a mais" : "a menos"} que ${mesSo(somarMes(mes, -1))}.`)
+            : !fechado && gastoAntes ? `Em ${mesSo(somarMes(mes, -1))} inteiro foram ${reais(gastoAntes)}.` : ""}</>}</p>
+        <ul className="barras">
+          {mostradas.map((c) => {
+            const lim = limitesDoMes.find((s) => s.categoria === c.categoria);
+            return (
+              <li key={c.categoria}>
+                <button className="barra-botao" onClick={() => setCategoria(c.categoria)} aria-label={`${c.categoria}: ${reais(c.valor)}. Ver compras`}>
+                  <span className="barra-topo"><span>{c.categoria}</span><b>{reais(c.valor)}</b></span>
+                  <span className="trilho" aria-hidden="true"><i style={{ width: `${(c.valor / maxCat) * 100}%`, background: SAIU }} />{lim && <span className="traco" style={{ left: `${(lim.limite / maxCat) * 100}%` }} />}</span>
+                  {lim && <span className={`nota ${lim.estado}`}>{lim.estado === "passou" ? `Passou ${reais(lim.gasto - lim.limite)} do limite de ${reais(lim.limite)}` : `${lim.estado === "perto" ? "Perto do limite, s" : "S"}obram ${reais(lim.limite - lim.gasto)} de ${reais(lim.limite)}`}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {categorias.length > 5 && <button className="link" onClick={() => setTodas(!todas)}>{todas ? "Mostrar menos" : `Ver todas (${categorias.length})`}</button>}
+        {mostradas.some((c) => limites[c.categoria]) && <p className="nota legenda"><span className="traco-legenda" aria-hidden="true" />O traço é o limite que você definiu.</p>}
+        {semLimiteUsado.length > 0 && <p className="nota">Sem gastos e com limite: {semLimiteUsado.map((s) => s.categoria).join(", ")}.</p>}
+      </Painel>
 
-      {lista && (
-        <>
-          <section className="destaque">
-            <span className="rotulo">Você gastou em {mesSo(mes)}</span>
-            <p className="valor-grande">{reais(total)}</p>
-            {variacao !== null && (
-              <span className="mini">
-                {total === totalAntes ? "Igual a" : variacao === 0 ? "Quase igual a" : `${Math.abs(variacao)}% ${variacao > 0 ? "a mais que" : "a menos que"}`} {mesSo(somarMes(mes, -1))} ({reais(totalAntes)})
-              </span>
-            )}
-            <span className="mini">Dinheiro, Pix, débito e faturas. VR/VA e compras de outros no seu cartão ficam de fora.</span>
-          </section>
+      <Painel titulo="Últimos 6 meses">
+        <Segmento rotulo="O que ver" valor={visao} mudar={setVisao} opcoes={[["fluxo", "Entrou e saiu"], ["sobra", "Sobra"]]} />
+        <p className="leitura" aria-live="polite"><b>{nomeMes(mes)}</b> {visao === "fluxo" ? `entrou ${reais(porMes[iMes].entrou)}, saiu ${reais(porMes[iMes].saiu)}` : porMes[iMes].sobra < 0 ? `faltaram ${reais(-porMes[iMes].sobra)}` : `sobraram ${reais(porMes[iMes].sobra)}`}</p>
+        <Colunas meses={meses} destacar={mes} aoTocar={setMes} rotulo={visao === "fluxo" ? "Entrou e saiu por mês" : "Sobra por mês"}
+          series={visao === "fluxo" ? [{ nome: "Entrou", cor: ENTROU, valores: porMes.map((p) => p.entrou) }, { nome: "Saiu", cor: SAIU, valores: porMes.map((p) => p.saiu) }] : [{ nome: "Sobra", cor: "var(--accent)", valores: porMes.map((p) => p.sobra) }]} />
+        <details className="mais-opcoes"><summary>Ver em números</summary>
+          <table className="tabela"><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Sobra</th></tr></thead>
+            <tbody>{meses.map((m, i) => <tr key={m}><th>{mesSo(m)}</th><td>{reais(porMes[i].entrou)}</td><td>{reais(porMes[i].saiu)}</td><td>{reais(porMes[i].sobra)}</td></tr>)}</tbody></table>
+        </details>
+      </Painel>
 
-          <section className="painel">
-            <div className="cabeca">
-              <h2>Limites do mês</h2>
-              <button className="btn pequeno fantasma" onClick={() => setEditandoLimites(true)}>{situacao.length ? "Ajustar" : "+ Limites"}</button>
-            </div>
-            {situacao.length === 0 && <p className="nota">Defina quanto quer gastar no máximo por categoria. O app avisa quando chegar perto.</p>}
-            <ul className="barras">
-              {situacao.map((s) => (
-                <li key={s.categoria}>
-                  <div className="barra-topo">
-                    <span className="com-selo"><span className={`estado-icone ${s.estado}`} aria-hidden="true">{s.estado === "passou" ? "!" : s.estado === "perto" ? "⚠" : "✓"}</span>{s.categoria}</span>
-                    <b>{reais(s.gasto)} <span className="mini-cinza">de {reais(s.limite)}</span></b>
-                  </div>
-                  <div className={`limite-barra ${s.estado}`} role="meter" aria-valuemin={0} aria-valuemax={s.limite} aria-valuenow={Math.min(s.gasto, s.limite)} aria-label={`${s.categoria}: ${reais(s.gasto)} de ${reais(s.limite)}`}>
-                    <span style={{ width: `${Math.min(1, s.parte) * 100}%` }} />
-                  </div>
-                  <span className="mini-cinza">
-                    {s.estado === "passou" ? `Passou ${reais(s.gasto - s.limite)} do limite` : s.estado === "perto" ? `Perto do limite · sobram ${reais(s.limite - s.gasto)}` : `Sobram ${reais(s.limite - s.gasto)}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
+      <Painel titulo={totalFuturo ? `${reais(totalFuturo)} já marcados no cartão` : "Próximas faturas"}>
+        {totalFuturo === 0 ? <p className="nota">Nenhuma compra marcada para os próximos 6 meses.</p> : <Futuro futuro={futuro} inicial={futuro.find((f) => f.valor > 0)!.mes} />}
+      </Painel>
 
-          <section className="painel">
-            <h2>Para onde foi</h2>
-            {categorias.length === 0 && <p className="nota">Nenhum gasto em {mesSo(mes)}.</p>}
-            <ul className="barras" aria-label={`Gastos por categoria em ${mesSo(mes)}`}>
-              {categorias.map((f) => {
-                const delta = f.valor - f.anterior;
-                return (
-                  <li key={f.categoria} title={`${f.categoria}: ${reais(f.valor)} (em ${mesSo(somarMes(mes, -1))}: ${reais(f.anterior)})`}>
-                    <div className="barra-topo"><span className="com-selo"><span className="ponto-cor" style={comCor(corCategoria(f.categoria))} aria-hidden="true" />{f.categoria}</span><b>{reais(f.valor)}</b></div>
-                    <div className="trilho">
-                      <span className="preenche" style={{ width: `${(f.valor / maxCat) * 100}%`, background: corCategoria(f.categoria) }} />
-                      {f.anterior > 0 && <span className="marca-antes" style={{ left: `${(f.anterior / maxCat) * 100}%` }} aria-hidden="true" />}
-                    </div>
-                    <span className="mini-cinza">
-                      {f.anterior === 0 ? `não teve em ${mesSo(somarMes(mes, -1))}` : delta === 0 ? `igual a ${mesCurto(somarMes(mes, -1))}` : `${delta > 0 ? "▲" : "▼"} ${reais(Math.abs(delta))} ${delta > 0 ? "a mais" : "a menos"} que ${mesCurto(somarMes(mes, -1))}`}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {categorias.some((f) => f.anterior > 0) && <p className="nota legenda"><span className="marca-antes-legenda" aria-hidden="true" /> traço = quanto foi em {mesSo(somarMes(mes, -1))}</p>}
-          </section>
-
-          {maiores.length > 0 && (
-            <section className="painel">
-              <h2>Maiores gastos</h2>
-              <ol className="lista">
-                {maiores.map((l) => (
-                  <li key={l.id}>
-                    <span className="icone com-cor" style={comCor(corCategoria(l.categoria))} aria-hidden="true"><span className="emoji">{iconeCategoria(l.categoria)}</span></span>
-                    <span className="texto"><b>{l.descricao}</b><span>{l.categoria} · {dataCurta(l.data)}{l.parcelas && l.parcelas > 1 ? ` · parcela ${l.parcela}/${l.parcelas}` : ""}</span></span>
-                    <span className="valor">{reais(l.valor)}</span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          )}
-
-          {cartoesCredito.length > 0 && (
-            <section className="painel">
-              <h2>Cartões em {mesSo(mes)}</h2>
-              <ul className="barras">
-                {cartoesCredito.map((k) => {
-                  const fatura = (lista ?? []).filter((l) => l.cartaoId === k.id && l.pagamento === "credito" && mesDe(l.data) === mes).reduce((s2, l) => s2 + l.valor, 0);
-                  const depois = futuro.reduce((s2, c) => s2 + c.itens.filter((l) => l.cartaoId === k.id).reduce((t, l) => t + l.valor, 0), 0);
-                  return (
-                    <li key={k.id}>
-                      <div className="barra-topo">
-                        <span className="com-selo"><span className="icone cartao com-cor mini" style={comCor(corBanco(k.banco))} aria-hidden="true">{k.banco.slice(0, 2)}</span>{nomeCartao(k)}</span>
-                        <b>{reais(fatura)}</b>
-                      </div>
-                      <div className="trilho"><span className="preenche" style={{ width: `${(fatura / maxFatura) * 100}%`, background: corBanco(k.banco) }} /></div>
-                      <span className="mini-cinza">{k.diaVencimento ? `vence dia ${k.diaVencimento}` : ""}{depois > 0 ? ` · ${reais(depois)} já marcados nos próximos meses` : ""}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-
-          <section className="painel">
-            <div className="cabeca"><h2>Próximos meses</h2><span className="nota">Parcelas já lançadas</span></div>
-            {totalFuturo === 0 ? (
-              <p className="nota">Nenhuma parcela marcada para os próximos 6 meses.</p>
-            ) : (
-              <>
-                <p className="nota">{reais(totalFuturo)} já comprometidos até {mesSo(futuro[futuro.length - 1].mes)}.</p>
-                <Colunas rotulo="Faturas já marcadas por mês, por cartão" pontos={futuro.map((c) => ({
-                  mes: c.mes, valor: c.valor,
-                  partes: cartoesCredito.map((k) => ({ nome: k.banco, cor: corBanco(k.banco), valor: c.itens.filter((l) => l.cartaoId === k.id).reduce((s2, l) => s2 + l.valor, 0) })).filter((x) => x.valor > 0),
-                }))} />
-                <Legenda itens={cartoesCredito.filter((k) => futuro.some((c) => c.itens.some((l) => l.cartaoId === k.id))).map((k) => ({ nome: nomeCartao(k), cor: corBanco(k.banco) }))} />
-              </>
-            )}
-          </section>
-
-          {contasCasa.length > 0 && (
-            <section className="painel">
-              <div className="cabeca"><h2>Contas da Casa a pagar</h2><b className="valor">{reais(totalCasa)}</b></div>
-              <ul className="lista">
-                {contasCasa.map((d) => (
-                  <li key={d.id}>
-                    <span className="texto"><b>{d.descricao}</b><span>vence {dataCurta(d.data)}</span></span>
-                    <span className="valor">{reais(d.valor)}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <section className="painel">
-            <h2>Sobra nos últimos 6 meses</h2>
-            <Colunas pontos={sobra} rotulo="Sobra em dinheiro por mês" destacar={mes} />
-          </section>
-        </>
+      {cartoes.some((c) => c.temCredito) && (
+        <Recolhido titulo={`Cartões em ${mesSo(mes)}`} lado={reais(r.noCredito + lista.filter((l) => l.pagamento === "credito" && !estaPago(l) && mesDe(l.data) === mes).reduce((s, l) => s + l.valor, 0))}>
+          <ul className="lista">
+            {cartoes.filter((c) => c.temCredito).map((c) => <Linha key={c.id} icone={<IconeBanco banco={c.banco} />} titulo={nomeCartao(c)} detalhe={`Vence dia ${c.diaVencimento}`} abrir={() => abrirDetalhe({ tipo: "cartao", id: c.id })}
+              valor={reais(lista.filter((l) => l.cartaoId === c.id && l.pagamento === "credito" && mesDe(l.data) === mes).reduce((s, l) => s + l.valor, 0))} />)}
+          </ul>
+        </Recolhido>
       )}
-      {editandoLimites && (
-        <FormLimites inicial={limites} fechar={() => setEditandoLimites(false)} salvar={async (mudancas) => {
-          for (const [c, v] of Object.entries(mudancas)) await repo.salvarLimite(c, v);
-          setLimites(await repo.limites());
-          setEditandoLimites(false);
-        }} />
+      {(r.beneficioRecebido > 0 || r.beneficioGasto > 0) && (
+        <Recolhido titulo="VR/VA" lado={`sobrou ${reais(r.beneficioSobra)}`}>
+          <dl className="contas"><dt>Recebi</dt><dd>{reais(r.beneficioRecebido)}</dd><dt>Usei ou mandei</dt><dd>−{reais(r.beneficioGasto)}</dd><dt className="soma">Sobrou</dt><dd className="soma">{reais(r.beneficioSobra)}</dd></dl>
+        </Recolhido>
       )}
+      {contasCasa.length > 0 && (
+        <Recolhido titulo="Contas da Casa a pagar" lado={plural(contasCasa.length, "conta", "contas")}>
+          <ul className="lista">{contasCasa.map((c) => <Linha key={c.id} icone={<IconeDespesa descricao={c.descricao} />} titulo={c.descricao} detalhe={`Vence ${dataCurta(c.data)}`} valor={<>{reais(c.valor)}{c.meio === "beneficio" && <small> VR/VA</small>}</>} />)}</ul>
+        </Recolhido>
+      )}
+
+      {categoria && (
+        <Folha titulo={`${categoria} em ${mesSo(mes)}`} fechar={() => setCategoria(null)} soLer>
+          <p className="nota"><b>{reais(detalhe.reduce((s, l) => s + l.valor, 0))}</b> em {plural(detalhe.length, "gasto", "gastos")}, do maior para o menor.</p>
+          <ul className="lista" onClick={() => setCategoria(null)}>{detalhe.map((l) => <LinhaLancamento key={l.id} l={l} />)}</ul>
+        </Folha>
+      )}
+      {editandoLimites && <FormLimites inicial={limites} fechar={() => setEditandoLimites(false)} salvar={async (m) => { for (const [c, v] of Object.entries(m)) await repo.salvarLimite(c, v); setEditandoLimites(false); avisar("Limites salvos"); mudou(); }} />}
     </>
   );
 }
 
-/** Colunas simples com o valor em cima: positivo sobe, negativo desce da linha do zero. */
-type Parte = { nome: string; cor: string; valor: number };
-
-/** Legenda de cores (sempre junto de gráfico com mais de uma série). */
-export function Legenda({ itens }: { itens: { nome: string; cor: string }[] }) {
-  if (itens.length < 2) return null;
-  return (
-    <ul className="legenda-cores">
-      {itens.map((i) => <li key={i.nome}><span className="ponto-cor" style={comCor(i.cor)} aria-hidden="true" />{i.nome}</li>)}
-    </ul>
-  );
+function Barra({ nome, valor, max, cor }: { nome: string; valor: number; max: number; cor: string }) {
+  return <li><span className="barra-topo"><span className="com-ponto"><span className="ponto-cor" style={{ background: cor }} aria-hidden="true" />{nome}</span><b>{reais(valor)}</b></span><span className="trilho" aria-hidden="true"><i style={{ width: `${(valor / max) * 100}%`, background: cor }} /></span></li>;
 }
 
-export function Colunas({ pontos, rotulo, destacar, aoTocar, cor }: { pontos: { mes: string; valor: number; partes?: Parte[] }[]; rotulo: string; destacar?: string; aoTocar?: (mes: string) => void; cor?: string }) {
-  const max = Math.max(1, ...pontos.map((p) => Math.abs(p.valor)));
-  const temNegativo = pontos.some((p) => p.valor < 0);
-  // Com muitas colunas os valores não cabem: mostra só o do mês destacado.
-  const rotular = (m: string) => pontos.length <= 6 || m === destacar;
+function Futuro({ futuro, inicial }: { futuro: ReturnType<typeof compromissos>; inicial: string }) {
+  const { cartoes, nomeDe } = useApp();
+  const [m, setM] = useState(inicial);
+  const f = futuro.find((x) => x.mes === m) ?? futuro[0];
+  const itens = [...f.itens].sort((a, b) => b.valor - a.valor);
   return (
-    <figure className="colunas" aria-label={rotulo} style={cor ? comCor(cor) : undefined}>
-      <div className={`colunas-area${temNegativo ? " com-negativo" : ""}`}>
-        {pontos.map((p) => (
-          <div key={p.mes} className={`coluna${p.mes === destacar ? " atual" : ""}${aoTocar ? " tocavel" : ""}`} title={`${nomeMes(p.mes)}: ${reais(p.valor)}`}
-            {...(aoTocar ? { role: "button", tabIndex: 0, "aria-label": `${nomeMes(p.mes)}: ${reais(p.valor)}`, "aria-pressed": p.mes === destacar, onClick: () => aoTocar(p.mes), onKeyDown: (e: React.KeyboardEvent) => (e.key === "Enter" || e.key === " ") && aoTocar(p.mes) } : {})}>
-            <div className="metade cima">
-              {p.valor > 0 && rotular(p.mes) && <span className="rotulo-col">{curto(p.valor)}</span>}
-              {p.valor > 0 && (p.partes && p.partes.length ? (
-                <span className="pilar empilhado" style={{ height: `${(p.valor / max) * 100}%` }}>
-                  {p.partes.map((x) => <span key={x.nome} title={`${x.nome}: ${reais(x.valor)}`} style={{ flexGrow: x.valor, background: x.cor }} />)}
-                </span>
-              ) : <span className="pilar" style={{ height: `${(p.valor / max) * 100}%` }} />)}
-              {p.valor === 0 && <span className="rotulo-col zero">—</span>}
-            </div>
-            {temNegativo && (
-              <div className="metade baixo">
-                {p.valor < 0 && <span className="pilar negativo" style={{ height: `${(-p.valor / max) * 100}%` }} />}
-                {p.valor < 0 && rotular(p.mes) && <span className="rotulo-col">{curto(p.valor)}</span>}
-              </div>
-            )}
-            <span className="mes-col">{mesCurto(p.mes)}</span>
-          </div>
-        ))}
-      </div>
-      <table className="so-leitor">
-        <caption>{rotulo}</caption>
-        <tbody>{pontos.map((p) => <tr key={p.mes}><th>{nomeMes(p.mes)}</th><td>{reais(p.valor)}{p.partes?.length ? ` (${p.partes.map((x) => `${x.nome} ${reais(x.valor)}`).join(", ")})` : ""}</td></tr>)}</tbody>
-      </table>
-    </figure>
+    <>
+      <Colunas meses={futuro.map((x) => x.mes)} destacar={f.mes} aoTocar={setM} rotulo="Compras no cartão já marcadas, por mês" series={[{ nome: "Fatura", cor: "var(--accent)", valores: futuro.map((x) => x.valor) }]} />
+      <p className="sub-titulo">{nomeMes(f.mes)}</p>
+      {itens.length === 0 && <p className="nota">Nada marcado.</p>}
+      <ul className="lista">{itens.map((l) => <Linha key={l.id} icone={<IconeCategoria l={l} />} titulo={l.descricao} detalhe={[cartoes.find((c) => c.id === l.cartaoId)?.banco, l.parcelas && l.parcelas > 1 && `${l.parcela}/${l.parcelas}`, l.deQuem && `de ${nomeDe(l.deQuem)}`].filter(Boolean).join(" · ")} valor={reais(l.valor)} />)}</ul>
+    </>
   );
 }

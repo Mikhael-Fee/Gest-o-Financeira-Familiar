@@ -26,13 +26,14 @@ export function filtrar(lista: Lancamento[], f: Filtro): Lancamento[] {
     .sort((a, b) => b.data.localeCompare(a.data));
 }
 
-/** Agrupa por mês (mais recente primeiro) com o total de entradas e saídas. */
+/** Agrupa por mês (mais recente primeiro) com o total de entradas e saídas em dinheiro (VR/VA não é dinheiro e fica à parte). */
 export function porMes(lista: Lancamento[]) {
   const m = new Map<string, Lancamento[]>();
   for (const l of lista) m.set(l.data.slice(0, 7), [...(m.get(l.data.slice(0, 7)) ?? []), l]);
-  return [...m.entries()].map(([mes, itens]) => ({
-    mes, itens,
-    entrou: itens.filter((l) => l.tipo === "entrada").reduce((s, l) => s + l.valor, 0),
-    saiu: itens.filter((l) => l.tipo === "saida").reduce((s, l) => s + l.valor, 0),
-  }));
+  return [...m.entries()].map(([mes, itens]) => ({ mes, itens, ...totais(itens) }));
+}
+
+export function totais(itens: Lancamento[]) {
+  const soma = (tipo: Lancamento["tipo"], meio: Lancamento["meio"]) => itens.filter((l) => l.tipo === tipo && l.meio === meio).reduce((s, l) => s + l.valor, 0);
+  return { entrou: soma("entrada", "dinheiro"), saiu: soma("saida", "dinheiro"), entrouVr: soma("entrada", "beneficio"), saiuVr: soma("saida", "beneficio") };
 }

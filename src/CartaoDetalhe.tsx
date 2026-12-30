@@ -1,155 +1,114 @@
 import { useEffect, useMemo, useState } from "react";
-import { mesDe, nomeMes, somarMes, type Lancamento } from "./lancamentos";
+import { mesDe, estaPago, somarMes, type Lancamento } from "./lancamentos";
 import { reais } from "./dinheiro";
-import type { Repositorio } from "./repositorio";
 import { nomeCartao, type Cartao } from "./cartoes";
 import { faturasDoCartao, parcelamentosAbertos } from "./resumo";
-import { Colunas, mesCurto } from "./Resumo";
-import { comCor, corBanco, corCategoria, iconeCategoria } from "./cores";
+import { situacaoFatura, vencimentoNoMes } from "./Cartoes";
+import { Colunas } from "./Colunas";
+import { FormCartao } from "./FormCartao";
+import { corBanco, comCor } from "./cores";
+import { IconeCategoria } from "./icones";
+import { Linha, LinhaLancamento, Painel } from "./Linha";
+import { useApp } from "./contexto";
+import { dataCurta, mesCurto, mesSo, msgErro } from "./texto";
 
-const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-const mesSo = (m: string) => nomeMes(m).split(" ")[0].toLowerCase();
+const N = 6;
 
-/** Tudo de um cartão: fatura do mês escolhido, faturas ao longo dos meses e parcelamentos que faltam. */
-export function CartaoDetalhe({ repo, cartao, cartoes, trocar, mesInicial, nomeDe, voltar, abrir }: {
-  repo: Repositorio;
-  cartao: Cartao;
-  /** Todos os seus cartões, para passar de um para outro com as setas. */
-  cartoes: Cartao[];
-  trocar: (c: Cartao, mes: string) => void;
-  mesInicial: string;
-  nomeDe: (id?: string | null) => string;
-  voltar: () => void;
-  abrir: (l: Lancamento) => void;
-}) {
-  const [mes, setMes] = useState(mesInicial);
+/** Tudo de um cartão: a fatura do mês, as compras, as próximas faturas e as parcelas que faltam. */
+export function CartaoDetalhe({ cartao }: { cartao: Cartao }) {
+  const { repo, cartoes, mes, setMes, versao, perfil, nomeDe, abrirDetalhe, lancar, mudou, avisar } = useApp();
   const [lista, setLista] = useState<Lancamento[] | null>(null);
   const [erro, setErro] = useState("");
-  // Janela fixa: 2 meses antes e 5 depois do mês em que a tela abriu (cabe na tela do celular).
-  const inicio = somarMes(mesInicial, -2);
-  const N = 8;
+  const [editando, setEditando] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  // A janela do gráfico só anda quando o mês escolhido sai dela: tocar numa coluna não embaralha as outras.
+  const [inicio, setInicio] = useState(() => somarMes(mes, -2));
+  useEffect(() => { if (mes < inicio || mes > somarMes(inicio, N - 1)) setInicio(somarMes(mes, -2)); }, [mes, inicio]);
 
   useEffect(() => {
     let vivo = true;
-    // Até 5 anos à frente: parcelamentos longos (até 48x) aparecem inteiros em "Parcelamentos".
-    repo.listarIntervalo(inicio, somarMes(inicio, N + 59))
-      .then((l) => vivo && setLista(l.filter((x) => x.cartaoId === cartao.id)))
-      .catch((e) => vivo && (setErro(e instanceof Error ? e.message : "Erro ao carregar."), setLista([])));
+    // Até 5 anos à frente: parcelamentos longos (até 48x) aparecem inteiros.
+    repo.listarIntervalo(inicio < mes ? inicio : mes, somarMes(mes, 60))
+      .then((l) => vivo && (setLista(l.filter((x) => x.cartaoId === cartao.id)), setErro("")))
+      .catch((e) => vivo && setErro(msgErro(e)));
     return () => { vivo = false; };
-  }, [repo, cartao.id, inicio, mesInicial]);
+  }, [repo, cartao.id, inicio, mes, versao]);
 
-  const l = lista ?? [];
-  const posicao = Math.max(0, cartoes.findIndex((c) => c.id === cartao.id));
-  const anterior = cartoes[(posicao - 1 + cartoes.length) % cartoes.length] ?? cartao;
-  const proximo = cartoes[(posicao + 1) % cartoes.length] ?? cartao;
+  const l = useMemo(() => lista ?? [], [lista]);
   const faturas = useMemo(() => faturasDoCartao(l, cartao.id, inicio, N), [l, cartao.id, inicio]);
   const doMes = l.filter((x) => mesDe(x.data) === mes);
   const credito = doMes.filter((x) => x.pagamento === "credito");
   const debito = doMes.filter((x) => x.pagamento === "debito");
-  const totalCredito = credito.reduce((s, x) => s + x.valor, 0);
-  const deOutros = credito.filter((x) => x.deQuem).reduce((s, x) => s + x.valor, 0);
+  const soma = (ls: Lancamento[]) => ls.reduce((s, x) => s + x.valor, 0);
+  const situacao = situacaoFatura(credito, vencimentoNoMes(cartao, mes));
+  const pessoas = [...new Set(credito.filter((x) => x.deQuem).map((x) => x.deQuem!))];
   const parcelamentos = parcelamentosAbertos(l, cartao.id, mes);
-  const vencimento = cartao.diaVencimento ? `${String(cartao.diaVencimento).padStart(2, "0")}/${mes.slice(5, 7)}` : null;
-  const foraDaJanela = mes < inicio || mes > somarMes(inicio, N - 1);
+
+  async function pagar(pago: boolean) {
+    const ids = credito.filter((x) => estaPago(x) !== pago).map((x) => x.id);
+    setOcupado(true);
+    try {
+      await repo.marcarPago(ids, pago);
+      avisar(pago ? "Fatura paga" : "Fatura voltou para “A pagar”", () => repo.marcarPago(ids, !pago));
+    } catch (e) { avisar(msgErro(e)); }
+    setOcupado(false);
+    mudou();
+  }
 
   return (
     <>
-      <div className="voltar-linha">
-        <button className="btn fantasma pequeno" onClick={voltar}>‹ Voltar</button>
-        {cartoes.length > 1 && <span className="nota">{posicao + 1} de {cartoes.length}</span>}
-      </div>
-      <header className="cartao-topo">
-        {cartoes.length > 1 && <button className="seta troca" aria-label={`Cartão anterior: ${nomeCartao(anterior)}`} onClick={() => trocar(anterior, mes)}>‹</button>}
-        <span className="icone cartao grande com-cor" style={comCor(corBanco(cartao.banco))} aria-hidden="true">{cartao.banco.slice(0, 2)}</span>
-        <div>
-          <h1 className="titulo-pagina">{nomeCartao(cartao)}</h1>
-          <span className="nota">
-            {[cartao.temCredito && cartao.temDebito ? "Flex" : cartao.temCredito ? "Crédito" : "Débito", cartao.temCredito && `fecha dia ${cartao.diaFechamento}, vence dia ${cartao.diaVencimento}`, cartao.usadoPor && `usado por ${nomeDe(cartao.usadoPor)}`].filter(Boolean).join(" · ")}
-          </span>
+      {cartoes.length > 1 && (
+        <div className="fichas rolar" role="group" aria-label="Trocar de cartão">
+          {cartoes.map((c) => <button key={c.id} aria-pressed={c.id === cartao.id} onClick={() => abrirDetalhe({ tipo: "cartao", id: c.id })}><span className="ponto-cor" style={comCor(corBanco(c.banco))} aria-hidden="true" />{nomeCartao(c)}</button>)}
         </div>
-        {cartoes.length > 1 && <button className="seta troca" aria-label={`Próximo cartão: ${nomeCartao(proximo)}`} onClick={() => trocar(proximo, mes)}>›</button>}
-      </header>
-
-      <div className="mes" role="group" aria-label="Mês">
-        <button className="seta" aria-label="Mês anterior" onClick={() => setMes(somarMes(mes, -1))}>‹</button>
-        <span>{nomeMes(mes)}</span>
-        <button className="seta" aria-label="Próximo mês" onClick={() => setMes(somarMes(mes, 1))}>›</button>
-      </div>
-
+      )}
       {erro && <p className="erro painel" role="alert">{erro}</p>}
-      {lista === null && <p className="nota">Carregando…</p>}
+      {!lista && !erro && <p className="nota">Carregando…</p>}
 
       {lista && cartao.temCredito && (
         <section className="destaque">
-          <span className="rotulo">Fatura de {mesSo(mes)}{vencimento ? ` · vence ${vencimento}` : ""}</span>
-          <p className="valor-grande">{reais(totalCredito)}</p>
-          {deOutros > 0 && <span className="mini">Inclui {reais(deOutros)} de compras de outras pessoas</span>}
-          {foraDaJanela && <span className="mini">Volte alguns meses para ver o gráfico.</span>}
+          <span className="destaque-topo">Fatura de {mesSo(mes)}<span className={`selo ${situacao.atrasada ? "ruim" : situacao.paga ? "ok" : ""}`}>{situacao.texto}</span></span>
+          <span className="saldo">{reais(soma(credito))}</span>
+          {pessoas.map((p) => <small key={p} className="destaque-nota">Inclui {reais(soma(credito.filter((x) => x.deQuem === p)))} de {nomeDe(p)}</small>)}
+          {situacao.falta > 0 && <button className="btn claro" disabled={ocupado} onClick={() => void pagar(true)}>Paguei a fatura · {reais(situacao.falta)}</button>}
+          {situacao.paga && <button className="link no-destaque" disabled={ocupado} onClick={() => void pagar(false)}>Marcar como não paga</button>}
         </section>
       )}
 
       {lista && cartao.temCredito && (
-        <section className="painel">
-          <div className="cabeca"><h2>Faturas mês a mês</h2><span className="nota">Toque num mês</span></div>
-          <Colunas pontos={faturas} rotulo={`Faturas do ${cartao.banco} por mês`} destacar={mes} aoTocar={setMes} cor={corBanco(cartao.banco)} />
-          <p className="nota">Os meses depois de {mesCurto(mesInicial)} mostram as parcelas já lançadas.</p>
-        </section>
+        <Painel titulo="Compras desta fatura">
+          {credito.length === 0 && <p className="nota">Nenhuma compra nesta fatura.</p>}
+          <ul className="lista">
+            {credito.map((x) => <Linha key={x.id} icone={<IconeCategoria l={x} />} titulo={x.descricao} valor={reais(x.valor)}
+              detalhe={[x.dataCompra ? `Comprou ${dataCurta(x.dataCompra)}` : x.categoria, x.parcelas && x.parcelas > 1 && `${x.parcela}/${x.parcelas}`, x.deQuem && `de ${nomeDe(x.deQuem)}`].filter(Boolean).join(" · ")}
+              abrir={() => lancar({ modo: "lancamento", inicial: x, solto: true })} />)}
+          </ul>
+        </Painel>
       )}
-
+      {lista && cartao.temDebito && debito.length > 0 && (
+        <Painel titulo={`Débito em ${mesSo(mes)}`} lado={<b className="valor">{reais(soma(debito))}</b>}><ul className="lista">{debito.map((x) => <LinhaLancamento key={x.id} l={x} />)}</ul></Painel>
+      )}
       {lista && cartao.temCredito && (
-        <section className="painel">
-          <h2>Compras na fatura de {mesSo(mes)}</h2>
-          {credito.length === 0 && <p className="nota">Nada nesta fatura.</p>}
-          <ul className="lista">
-            {credito.map((x) => (
-              <li key={x.id}>
-                <button className="item" onClick={() => abrir(x)}>
-                  <span className="icone com-cor" style={comCor(corCategoria(x.categoria))} aria-hidden="true"><span className="emoji">{iconeCategoria(x.categoria)}</span></span>
-                  <span className="texto">
-                    <b>{x.descricao}</b>
-                    <span>{x.categoria}{x.dataCompra ? ` · comprou ${dataCurta(x.dataCompra)}` : ""}{x.parcelas && x.parcelas > 1 ? ` · ${x.parcela}/${x.parcelas}` : ""}{x.deQuem ? ` · de ${nomeDe(x.deQuem)}` : ""}</span>
-                  </span>
-                  <span className="valor saida">−{reais(x.valor)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Painel titulo="Faturas mês a mês" lado={<span className="nota">Toque no mês</span>}>
+          <Colunas meses={faturas.map((f) => f.mes)} series={[{ nome: "Fatura", cor: "var(--accent)", valores: faturas.map((f) => f.valor) }]} rotulo={`Faturas do ${cartao.banco} por mês`} destacar={mes} aoTocar={setMes} />
+        </Painel>
       )}
-
-      {lista && parcelamentos.length > 0 && (
-        <section className="painel">
-          <h2>Parcelamentos em andamento</h2>
+      {parcelamentos.length > 0 && (
+        <Painel titulo="Parcelas que faltam">
           <ul className="lista">
-            {parcelamentos.map((p) => (
-              <li key={p.compraId}>
-                <span className="texto">
-                  <b>{p.descricao}</b>
-                  <span>{p.restantes}× de {reais(p.valorParcela)} · próxima {p.proxima}/{p.parcelas} · termina em {mesCurto(mesDe(p.ultimaFatura))}/{p.ultimaFatura.slice(2, 4)}{p.deQuem ? ` · de ${nomeDe(p.deQuem)}` : ""}</span>
-                </span>
-                <span className="fim"><b className="valor">{reais(p.totalRestante)}</b><span className="mini-cinza">falta</span></span>
-              </li>
-            ))}
+            {parcelamentos.map((p) => <Linha key={p.compraId} titulo={p.descricao} valor={reais(p.totalRestante)}
+              detalhe={`${p.restantes}x de ${reais(p.valorParcela)}, até ${mesCurto(mesDe(p.ultimaFatura))}/${p.ultimaFatura.slice(2, 4)}${p.deQuem ? ` · de ${nomeDe(p.deQuem)}` : ""}`} />)}
           </ul>
-        </section>
+        </Painel>
       )}
-
-      {lista && cartao.temDebito && (
-        <section className="painel">
-          <div className="cabeca"><h2>Débito em {mesSo(mes)}</h2><b className="valor">{reais(debito.reduce((s, x) => s + x.valor, 0))}</b></div>
-          {debito.length === 0 && <p className="nota">Nenhuma compra no débito.</p>}
-          <ul className="lista">
-            {debito.map((x) => (
-              <li key={x.id}>
-                <button className="item" onClick={() => abrir(x)}>
-                  <span className="texto"><b>{x.descricao}</b><span>{x.categoria} · {dataCurta(x.data)}</span></span>
-                  <span className="valor saida">−{reais(x.valor)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <Painel titulo="Sobre este cartão" lado={<button className="btn tom" onClick={() => setEditando(true)}>Editar</button>}>
+        <dl className="contas">
+          <dt>Tipo</dt><dd>{cartao.temCredito && cartao.temDebito ? "Crédito e débito" : cartao.temCredito ? "Crédito" : "Débito"}</dd>
+          {cartao.temCredito && <><dt>Fecha</dt><dd>dia {cartao.diaFechamento}</dd><dt>Vence</dt><dd>dia {cartao.diaVencimento}</dd></>}
+          {cartao.usadoPor && cartao.usadoPor !== perfil.id && <><dt>Quem usa</dt><dd>{nomeDe(cartao.usadoPor)}</dd></>}
+        </dl>
+      </Painel>
+      {editando && <FormCartao inicial={cartao} fechar={() => setEditando(false)} />}
     </>
   );
 }

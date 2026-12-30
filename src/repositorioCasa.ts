@@ -3,7 +3,7 @@ import { somarMes, type Meio } from "./lancamentos";
 import type { Ajuda, Combinado, DadosCasa, Despesa, Forma } from "./casa";
 
 export type NovaAjuda = { data: string; descricao: string; valor: number; meio: Meio; forma: Forma };
-export type NovaDespesa = { id?: string; data: string; descricao: string; valor: number; meio: Meio };
+export type NovaDespesa = { id?: string; data: string; descricao: string; valor: number; meio: Meio; /** Só ao criar: já entra como paga. */ paga?: boolean };
 
 export interface RepositorioCasa {
   carregar(mes: string): Promise<DadosCasa>;
@@ -11,10 +11,12 @@ export interface RepositorioCasa {
   informarAjuda(eu: string, a: NovaAjuda): Promise<void>;
   /** Responsável registra uma entrada já confirmada (a própria ou de alguém). */
   registrarEntrada(quem: string, a: Omit<NovaAjuda, "forma">): Promise<void>;
-  confirmarAjuda(id: string): Promise<void>;
+  /** confirmada = false desfaz (volta a esperar). */
+  confirmarAjuda(id: string, confirmada?: boolean): Promise<void>;
   apagarAjuda(a: Ajuda): Promise<void>;
   salvarDespesa(d: NovaDespesa): Promise<void>;
-  marcarPaga(id: string): Promise<void>;
+  /** paga = false desfaz (volta para a pagar). */
+  marcarPaga(id: string, paga?: boolean): Promise<void>;
   apagarDespesa(id: string): Promise<void>;
   salvarCombinado(c: Combinado): Promise<void>;
 }
@@ -54,8 +56,8 @@ export const repositorioCasaSupabase: RepositorioCasa = {
       await supabase!.from("casa_ajudas").insert({ quem, data: a.data, descricao: a.descricao, valor_centavos: a.valor, meio: a.meio, forma: "enviado", status: "confirmado" }),
     );
   },
-  async confirmarAjuda(id) {
-    falhou("Não foi possível confirmar.")(await supabase!.from("casa_ajudas").update({ status: "confirmado" }).eq("id", id));
+  async confirmarAjuda(id, confirmada = true) {
+    falhou("Não foi possível confirmar.")(await supabase!.from("casa_ajudas").update({ status: confirmada ? "confirmado" : "informado" }).eq("id", id));
   },
   async apagarAjuda(a) {
     // Ajuda paga direto: apagar a despesa apaga a ajuda junto.
@@ -67,11 +69,11 @@ export const repositorioCasaSupabase: RepositorioCasa = {
   async salvarDespesa(d) {
     const linha = { data: d.data, descricao: d.descricao, valor_centavos: d.valor, meio: d.meio };
     falhou("Não foi possível salvar a despesa.")(
-      d.id ? await supabase!.from("casa_despesas").update(linha).eq("id", d.id) : await supabase!.from("casa_despesas").insert(linha),
+      d.id ? await supabase!.from("casa_despesas").update(linha).eq("id", d.id) : await supabase!.from("casa_despesas").insert({ ...linha, status: d.paga ? "paga" : "a_pagar" }),
     );
   },
-  async marcarPaga(id) {
-    falhou("Não foi possível marcar como paga.")(await supabase!.from("casa_despesas").update({ status: "paga" }).eq("id", id));
+  async marcarPaga(id, paga = true) {
+    falhou("Não foi possível marcar como paga.")(await supabase!.from("casa_despesas").update({ status: paga ? "paga" : "a_pagar" }).eq("id", id));
   },
   async apagarDespesa(id) {
     falhou("Não foi possível apagar a despesa.")(await supabase!.from("casa_despesas").delete().eq("id", id));
@@ -108,19 +110,19 @@ export function repositorioCasaDemo(inicial: DadosCasa): RepositorioCasa {
     async registrarEntrada(quem, a) {
       d.ajudas.push({ id: id(), quem, status: "confirmado", forma: "enviado", despesaId: null, ...a });
     },
-    async confirmarAjuda(aid) {
-      d.ajudas = d.ajudas.map((a) => (a.id === aid ? { ...a, status: "confirmado" } : a));
+    async confirmarAjuda(aid, confirmada = true) {
+      d.ajudas = d.ajudas.map((a) => (a.id === aid ? { ...a, status: confirmada ? "confirmado" : "informado" } : a));
     },
     async apagarAjuda(a) {
       d.ajudas = d.ajudas.filter((x) => x.id !== a.id);
       if (a.despesaId) d.despesas = d.despesas.filter((x) => x.id !== a.despesaId);
     },
-    async salvarDespesa(nova) {
+    async salvarDespesa({ paga, ...nova }) {
       if (nova.id) d.despesas = d.despesas.map((x) => (x.id === nova.id ? { ...x, ...nova, id: x.id } : x));
-      else d.despesas.push({ ...nova, id: id(), status: "a_pagar", pagaPor: null } as Despesa);
+      else d.despesas.push({ ...nova, id: id(), status: paga ? "paga" : "a_pagar", pagaPor: null } as Despesa);
     },
-    async marcarPaga(did) {
-      d.despesas = d.despesas.map((x) => (x.id === did ? { ...x, status: "paga" } : x));
+    async marcarPaga(did, paga = true) {
+      d.despesas = d.despesas.map((x) => (x.id === did ? { ...x, status: paga ? "paga" : "a_pagar" } : x));
     },
     async apagarDespesa(did) {
       d.despesas = d.despesas.filter((x) => x.id !== did);
