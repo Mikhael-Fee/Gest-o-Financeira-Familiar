@@ -76,10 +76,11 @@ export function Inicio() {
   const cartaoDoFixo = (f: Recorrente) => cartoes.find((c) => c.id === f.cartaoId);
   const precisaAbrir = (f: Recorrente) => (!gerencia && f.tipo === "saida" && f.categoria === "Casa") || (f.pagamento !== null && f.pagamento !== undefined && !cartaoDoFixo(f));
   const doFixo = (f: Recorrente) => lancamentoDoFixo(f, mes, cartaoDoFixo(f), valorSugerido(f, d.historico, mes).valor);
-  const abrirFixo = (f: Recorrente) => lancar({ modo: "lancamento", inicial: doFixo(f), solto: true });
-  const lancarFixo = (f: Recorrente) => (precisaAbrir(f) ? abrirFixo(f)
+  const abrirFixo = (f: Recorrente, pago = false) => lancar({ modo: "lancamento", inicial: { ...doFixo(f), ...(pago && f.pagamento !== "credito" ? { pago } : {}) }, solto: true });
+  const lancarFixo = (f: Recorrente) => (precisaAbrir(f) ? abrirFixo(f, true)
     : void fazer(() => repo.salvar({ ...doFixo(f), pago: f.pagamento !== "credito" }), f.pagamento === "credito" ? `${f.descricao} entrou na fatura` : f.tipo === "entrada" ? `${f.descricao} entrou` : `${f.descricao}: pago`));
-  const diretos = pendentes.filter((f) => !precisaAbrir(f));
+  // De uma vez só vão as saídas, e para "A pagar": pagar e receber é sempre a pessoa que marca.
+  const diretos = pendentes.filter((f) => f.tipo === "saida" && !precisaAbrir(f));
 
   const pagar = (g: APagar, nome: string) => {
     const ids = g.itens.map((x) => x.id);
@@ -176,7 +177,7 @@ export function Inicio() {
         </Painel>
       )}
       {diretos.length > 1 && (
-        <button className="link centro" disabled={ocupado} onClick={() => void fazer(async () => { for (const f of diretos) await repo.salvar(doFixo(f)); }, `${diretos.length} lançamentos de todo mês feitos`)}>Lançar de uma vez os {diretos.length} de todo mês</button>
+        <button className="link centro" disabled={ocupado} onClick={() => void fazer(async () => { for (const f of diretos) await repo.salvar(doFixo(f)); }, `${diretos.length} contas lançadas. Falta marcar o que foi pago`)}>Lançar as {diretos.length} contas de todo mês em “A pagar”</button>
       )}
 
       {esperando.length > 0 && (

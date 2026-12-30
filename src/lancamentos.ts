@@ -27,16 +27,6 @@ export type Lancamento = {
 /** Entradas sempre contam; saídas só depois de marcadas como pagas. */
 export const estaPago = (l: Pick<Lancamento, "tipo" | "pago">) => l.tipo === "entrada" || l.pago !== false;
 
-/**
- * Como uma saída nova começa: com data de hoje ou antes, já paga;
- * com data futura, a pagar. No crédito fica a pagar até você pagar a fatura.
- */
-export function pagoPorPadrao(tipo: Tipo, credito: boolean, data: string, hoje = hojeISO()): boolean {
-  if (tipo === "entrada") return true;
-  if (credito) return false;
-  return data <= hoje;
-}
-
 export type Pagamento = "debito" | "credito";
 
 export const CATEGORIAS: Record<Tipo, string[]> = {
